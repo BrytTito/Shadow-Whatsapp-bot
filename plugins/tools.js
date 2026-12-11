@@ -1,6 +1,5 @@
 // Utilities: AFK, auto-reply filters, delete, poll, quoted info.
 import config from '../config.js'
-import db from '../lib/db.js'
 
 const T = { category: 'tools' }
 const at = (jid) => '@' + jid.split('@')[0]
@@ -13,21 +12,21 @@ export async function watch(ctx) {
   if (!ctx.body && !ctx.mentions.length && !ctx.quoted) return false
 
   // AFK: coming back clears it; mentioning someone AFK gets a notice
-  const me = db.user(ctx.sender)
+  const me = ctx.db.user(ctx.sender)
   if (me.afk && !(ctx.isCmd && ctx.command === 'afk')) {
     const since = ago(me.afk.since)
-    delete me.afk; db.save()
+    delete me.afk; ctx.db.save()
     await ctx.reply(`👋 Welcome back ${ctx.pushName}! You were AFK for ${since}.`)
   }
   const pinged = [...ctx.mentions, ctx.quoted?.sender].filter(Boolean)
   for (const j of new Set(pinged)) {
-    const u = db.raw().users[j]
+    const u = ctx.db.raw().users[j]
     if (u?.afk) await ctx.reply({ text: `💤 ${at(j)} is AFK (${ago(u.afk.since)})${u.afk.reason ? `: ${u.afk.reason}` : ''}`, mentions: [j] })
   }
 
   // filters: auto-replies to exact words in this chat
   if (!ctx.isCmd && ctx.body) {
-    const f = db.group(ctx.chat).filters
+    const f = ctx.db.group(ctx.chat).filters
     const reply = f[ctx.body.trim().toLowerCase()]
     if (reply) await ctx.reply(reply)
   }
@@ -38,7 +37,7 @@ export const commands = [
   {
     name: 'afk', usage: '[reason]', desc: "Tell people you're away", ...T,
     run(ctx) {
-      db.user(ctx.sender).afk = { since: Date.now(), reason: ctx.text }; db.save()
+      ctx.db.user(ctx.sender).afk = { since: Date.now(), reason: ctx.text }; ctx.db.save()
       return ctx.reply(`💤 You're now AFK${ctx.text ? `: ${ctx.text}` : ''}. Send any message to come back.`)
     },
   },
@@ -46,7 +45,7 @@ export const commands = [
     name: 'filter', usage: 'word | reply', desc: 'Auto-reply when someone sends a word', ...T,
     async run(ctx) {
       if (ctx.isGroup && !ctx.isOwner && !(await ctx.isAdmin())) return ctx.reply('Only admins can set filters.')
-      const f = db.group(ctx.chat).filters
+      const f = ctx.db.group(ctx.chat).filters
       if (!ctx.text) {
         const k = Object.keys(f)
         return ctx.reply(k.length ? '📝 Filters here:\n' + k.map((x) => '• ' + x).join('\n') : `No filters. Add one: ${config.PREFIX}filter hi | Hello there!`)
@@ -54,7 +53,7 @@ export const commands = [
       const [word, ...rest] = ctx.text.split('|')
       const reply = rest.join('|').trim()
       if (!word.trim() || !reply) return ctx.reply(`Use: ${config.PREFIX}filter word | reply`)
-      f[word.trim().toLowerCase()] = reply; db.save()
+      f[word.trim().toLowerCase()] = reply; ctx.db.save()
       return ctx.reply(`✅ I'll reply to "${word.trim()}".`)
     },
   },
@@ -62,10 +61,10 @@ export const commands = [
     name: 'stop', usage: 'word', desc: 'Remove an auto-reply filter', ...T,
     async run(ctx) {
       if (ctx.isGroup && !ctx.isOwner && !(await ctx.isAdmin())) return ctx.reply('Only admins can remove filters.')
-      const f = db.group(ctx.chat).filters
+      const f = ctx.db.group(ctx.chat).filters
       const k = ctx.text.toLowerCase()
       if (!f[k]) return ctx.reply('No filter called that.')
-      delete f[k]; db.save()
+      delete f[k]; ctx.db.save()
       return ctx.reply(`🗑️ Filter "${k}" removed.`)
     },
   },

@@ -185,6 +185,24 @@ await test('antidelete sends deleted message to owner', async () => {
   assert.equal(sent.length, 0)
 })
 
+await test('paired account: separate settings, private by default, its owner can use it', async () => {
+  const { openDb } = await import('../lib/db.js')
+  fs.rmSync('/tmp/shadow-paired.json', { force: true })
+  const paired = { ...sock, shadow: { id: '233500000005', isMain: false, owners: ['233500000005'], db: openDb('/tmp/shadow-paired.json') } }
+  const go = async (text, opts) => { sent = []; await handleMessage(paired, msg(text, opts)); return sent.map((x) => x.content.text || '').join('\n') }
+  assert.equal(await go('.ping', { from: MEMBER }), '') // strangers ignored (private)
+  assert.match(await go('.ping', { from: '233500000005@s.whatsapp.net' }), /Pinging/) // its owner works
+  assert.match(await go('.ping', { from: OWNER }), /Pinging/) // main owner too
+  await go('.antilink kick', { from: '233500000005@s.whatsapp.net' })
+  assert.equal(paired.shadow.db.group(GROUP).antilink, 'kick')
+  assert.equal(db.group(GROUP).antilink, 'off') // main account untouched
+  assert.match(await go('.sessions', { from: OWNER }), /only works on the main/)
+})
+await test('pair rejects local-format numbers', async () => {
+  assert.match(await send('.pair 0241234567', { from: OWNER }), /full number with country code/)
+  assert.match(await send('.pair 233500000003', { from: MEMBER }), /Only the owner/)
+})
+
 // stickers with real media
 execSync('ffmpeg -loglevel error -y -f lavfi -i testsrc=size=640x360:rate=25 -t 3 -pix_fmt yuv420p /tmp/t.mp4')
 const png = await (await import('sharp')).default({ create: { width: 800, height: 400, channels: 4, background: '#663399' } }).png().toBuffer()

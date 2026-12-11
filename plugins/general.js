@@ -1,7 +1,6 @@
 // Menu, ping, alive, owner, mode.
 import os from 'node:os'
 import config from '../config.js'
-import db from '../lib/db.js'
 import { commandList } from '../lib/handler.js'
 
 const started = Date.now()
@@ -23,7 +22,7 @@ export const commands = [
       const now = new Date().toLocaleString('en-GB', { timeZone: config.TIMEZONE })
       let t = `╭═══ *${config.BOT_NAME.toUpperCase()}* ═══⊷\n`
       t += `┃ 👤 User: ${ctx.pushName}\n┃ 🔣 Prefix: ${p}\n┃ ⏱️ Uptime: ${uptime()}\n┃ 🕒 ${now}\n┃ 📦 Commands: ${commandList.length}\n`
-      t += `┃ 🌐 Mode: ${db.settings().mode || config.MODE}\n╰═══════════════⊷\n`
+      t += `┃ 🌐 Mode: ${ctx.mode}\n╰═══════════════⊷\n`
       for (const [cat, list] of Object.entries(cats)) {
         t += `\n╭─❏ *${cat.toUpperCase()}*\n`
         for (const c of list) t += `│ ${p}${c.name}${c.usage ? ' ' + c.usage : ''}\n`
@@ -63,8 +62,8 @@ export const commands = [
     name: 'mode', usage: 'public|private', category: 'owner', owner: true, desc: 'Let everyone use Shadow, or only you',
     run(ctx) {
       const m = ctx.args[0]?.toLowerCase()
-      if (!['public', 'private'].includes(m)) return ctx.reply(`Mode is *${db.settings().mode || config.MODE}*. Use ${config.PREFIX}mode public or private`)
-      db.settings().mode = m; db.save()
+      if (!['public', 'private'].includes(m)) return ctx.reply(`Mode is *${ctx.mode}*. Use ${config.PREFIX}mode public or private`)
+      ctx.db.settings().mode = m; ctx.db.save()
       return ctx.reply(`✅ Mode set to *${m}*.`)
     },
   },

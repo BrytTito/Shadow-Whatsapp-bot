@@ -1,5 +1,6 @@
 node_modules/
 session/
+sessions/
 data/
 config.env
 *.log

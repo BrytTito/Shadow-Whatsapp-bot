@@ -1,6 +1,5 @@
 // Owner tools: extra owner numbers (sudo) and anti-delete.
 import config from '../config.js'
-import db from '../lib/db.js'
 import { findParticipant, digits } from '../lib/context.js'
 
 const O = { category: 'owner', owner: true }
@@ -24,7 +23,7 @@ const cache = new Map() // message id -> message, for the last few hundred messa
 const MAX = 500
 
 export async function watch(ctx) {
-  const mode = db.settings().antidelete || 'off'
+  const mode = ctx.db.settings().antidelete || 'off'
   const proto = ctx.message?.protocolMessage
   if (proto && proto.type === 0 && proto.key?.id) { // 0 = REVOKE: someone deleted for everyone
     const original = cache.get(proto.key.id)
@@ -34,8 +33,10 @@ export async function watch(ctx) {
     const who = '@' + whoJid.split('@')[0]
     const where = ctx.isGroup ? (await ctx.meta())?.subject || 'a group' : 'a private chat'
     const time = new Date().toLocaleString('en-GB', { timeZone: config.TIMEZONE })
-    const to = mode === 'chat' ? ctx.chat : config.OWNER_NUMBER[0] + '@s.whatsapp.net'
-    if (mode !== 'chat' && !config.OWNER_NUMBER[0]) return true
+    // send to this account's owner: the main owner, or for a paired account its own number
+    const ownerNum = ctx.shadow.isMain ? config.OWNER_NUMBER[0] : ctx.shadow.owners[0]
+    const to = mode === 'chat' ? ctx.chat : ownerNum + '@s.whatsapp.net'
+    if (mode !== 'chat' && !ownerNum) return true
     await ctx.sock.sendMessage(to, {
       text: `🗑️ *Deleted message*\n👤 ${who}\n💬 ${where}\n🕒 ${time}`,
       mentions: [whoJid],
@@ -56,7 +57,7 @@ export const commands = [
     async run(ctx) {
       const n = await numberOf(ctx)
       if (!n) return ctx.reply(`Give a full number with country code (e.g. ${config.PREFIX}addsudo 233241234567), or tag / reply to them.`)
-      const s = db.settings(); s.sudo = [...new Set([...(s.sudo || []), n])]; db.save()
+      const s = ctx.db.settings(); s.sudo = [...new Set([...(s.sudo || []), n])]; ctx.db.save()
       return ctx.reply(`✅ ${n} is now an owner.`)
     },
   },
@@ -64,9 +65,9 @@ export const commands = [
     name: 'delsudo', aliases: ['delowner'], usage: 'number | @user', desc: 'Remove an extra owner', ...O,
     async run(ctx) {
       const n = await numberOf(ctx)
-      const s = db.settings()
+      const s = ctx.db.settings()
       if (!n || !(s.sudo || []).includes(n)) return ctx.reply('That number is not an extra owner. See ' + config.PREFIX + 'sudolist')
-      s.sudo = s.sudo.filter((x) => x !== n); db.save()
+      s.sudo = s.sudo.filter((x) => x !== n); ctx.db.save()
       return ctx.reply(`🗑️ ${n} is no longer an owner.`)
     },
   },
@@ -74,7 +75,7 @@ export const commands = [
     name: 'sudolist', aliases: ['owners'], desc: 'List everyone with owner powers', ...O,
     run(ctx) {
       const main = config.OWNER_NUMBER.map((n) => `• ${n} (main, from config.env)`)
-      const extra = (db.settings().sudo || []).map((n) => `• ${n}`)
+      const extra = (ctx.db.settings().sudo || []).map((n) => `• ${n}`)
       return ctx.reply(`👑 *Owners*\n${[...main, ...extra].join('\n') || 'None set'}`)
     },
   },
@@ -82,8 +83,8 @@ export const commands = [
     name: 'antidelete', usage: 'on|chat|off', desc: 'Catch messages people delete (on = sent to you privately, chat = re-posted in the same chat)', ...O,
     run(ctx) {
       const v = ctx.args[0]?.toLowerCase()
-      if (!['on', 'chat', 'off'].includes(v)) return ctx.reply(`Anti-delete is *${db.settings().antidelete || 'off'}*.\nUse ${config.PREFIX}antidelete on / chat / off`)
-      db.settings().antidelete = v; db.save()
+      if (!['on', 'chat', 'off'].includes(v)) return ctx.reply(`Anti-delete is *${ctx.db.settings().antidelete || 'off'}*.\nUse ${config.PREFIX}antidelete on / chat / off`)
+      ctx.db.settings().antidelete = v; ctx.db.save()
       if (v === 'off') cache.clear()
       return ctx.reply(`✅ Anti-delete *${v}*.${v === 'on' ? ' Deleted messages will be sent to your private chat.' : ''}${v !== 'off' ? '\nIt only catches messages sent after it was turned on.' : ''}`)
     },
