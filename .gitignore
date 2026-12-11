@@ -3,5 +3,6 @@ session/
 sessions/
 data/
 logs/
+saved/
 config.env
 *.log

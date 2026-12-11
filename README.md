@@ -13,7 +13,7 @@ Every line is readable, and it only talks to WhatsApp (plus Google Gemini if you
 | System | update (check GitHub), update now (install + restart), reboot |
 | Group | kick, add, promote, demote, tagall, hidetag, close, open, link, revoke, setname, setdesc, ginfo, admins, leave |
 | Protection | antilink (off/delete/warn/kick), warn, resetwarn, warns, welcome, goodbye, setwelcome, setgoodbye |
-| Media | sticker (image/GIF/video, `crop`, `pack | author`), take, toimg, vv, antivv (p/g/off) |
+| Media | sticker (image/GIF/video, `crop`, `pack | author`), take, toimg, vv, antivv (p/g/off — revealed media is also saved in `saved/viewonce/`) |
 | Tools | afk, filter, stop, del, poll, jid |
 | AI | ai (also reads photos), aireset |
 | Fun | fancy, flip, dice, 8ball, truth, dare |

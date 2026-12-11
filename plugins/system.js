@@ -11,7 +11,7 @@ const BRANCH = process.env.UPDATE_BRANCH || 'main'
 const VERSION_FILE = path.join(path.dirname(config.DATA_FILE), 'version.json')
 const RESTART_CODE = 3 // start-shadow.bat starts Shadow again when it exits with this
 // never overwritten by an update: your settings, logins, data and the running start script
-const KEEP = [/^config\.env$/, /^session\//, /^sessions\//, /^data\//, /^logs\//, /^node_modules\//, /\.bat$/]
+const KEEP = [/^config\.env$/, /^session\//, /^sessions\//, /^data\//, /^logs\//, /^saved\//, /^node_modules\//, /\.bat$/]
 
 const SYS = { category: 'system', owner: true }
 const mainOnly = (ctx) => {
