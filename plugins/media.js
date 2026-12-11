@@ -68,15 +68,19 @@ export const commands = [
     name: 'vv', usage: '(reply to view-once)', desc: 'Re-send a view-once photo/video/voice note to you privately (owner only)', ...M, owner: true,
     async run(ctx) {
       if (!ctx.quoted) return ctx.reply('Reply to a view-once message with ' + config.PREFIX + 'vv')
-      // WhatsApp strips the media from the *quoted* copy, so use the full message Shadow saved when it arrived
-      const original = viewOnce.get(ctx.quoted.id)
-      const message = original ? unwrap(original.message) : ctx.quoted.message
-      const type = Object.keys(message || {}).find((k) => ['imageMessage', 'videoMessage', 'audioMessage'].includes(k))
-      if (!type) return ctx.reply('Reply to a view-once photo, video or voice note.')
-      const node = message[type]
-      if (!node.directPath && !node.url) {
-        return ctx.reply("😕 WhatsApp didn't give Shadow that media. This happens when the view-once arrived while Shadow was offline, or when WhatsApp blocks it for linked devices.")
+      // Two copies may hold the media: the quoted copy (filled in when you reply from the phone
+      // that received the view-once) and the full copy Shadow saved when it arrived. Use whichever has it.
+      const MEDIA = ['imageMessage', 'videoMessage', 'audioMessage']
+      const pick = (m) => { const t = Object.keys(m || {}).find((k) => MEDIA.includes(k)); return t ? { message: m, type: t, node: m[t] } : null }
+      const saved = viewOnce.get(ctx.quoted.id)
+      const options = [pick(ctx.quoted.message), saved && pick(unwrap(saved.message))].filter(Boolean)
+      if (!options.length) return ctx.reply('Reply to a view-once photo, video or voice note.')
+      const found = options.find((o) => o.node.directPath || o.node.url)
+      if (!found) {
+        return ctx.reply("😕 WhatsApp didn't send this view-once's media to Shadow. View-once media only goes to the phone it was sent to, so reply with .vv from *that phone*, on a number that's linked to Shadow (use .pair to link it).")
       }
+      const { message, type, node } = found
+      const original = found.message === ctx.quoted.message ? null : saved
       await ctx.react('⏳')
       const buf = await downloadMediaMessage(
         { key: original?.key || { remoteJid: ctx.chat, id: ctx.quoted.id, participant: ctx.quoted.sender }, message },

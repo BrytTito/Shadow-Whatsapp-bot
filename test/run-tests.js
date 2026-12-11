@@ -216,12 +216,12 @@ await test('owner messaging from a hidden lid id is still recognised', async () 
 
 await test('vv explains when WhatsApp gave no media', async () => {
   const t = await send('.vv', { from: OWNER, quoted: { participant: MEMBER, stanzaId: 'VO9', quotedMessage: { imageMessage: { viewOnce: true } } } })
-  assert.match(t, /didn't give Shadow that media/)
+  assert.match(t, /didn't send this view-once/)
 })
 await test('vv remembers view-once messages as they arrive', async () => {
   await handleMessage(sock, { key: { remoteJid: GROUP, id: 'VO1', participant: MEMBER }, message: { viewOnceMessageV2: { message: { imageMessage: { viewOnce: true, caption: 'hi' } } } } })
   const t = await send('.vv', { from: OWNER, quoted: { participant: MEMBER, stanzaId: 'VO1', quotedMessage: { imageMessage: { viewOnce: true } } } })
-  assert.match(t, /didn't give Shadow/) // found the saved copy (still no media in this fake one)
+  assert.match(t, /didn't send this view-once/) // neither copy has media in this fake one
 })
 
 // stickers with real media
