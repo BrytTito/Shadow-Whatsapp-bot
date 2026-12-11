@@ -12,22 +12,30 @@ const uptime = () => {
   return `${d ? d + 'd ' : ''}${h}h ${m}m`
 }
 
+// the menu text, also sent automatically when Shadow is linked or comes back online
+export function buildMenu({ name = 'User', mode = config.MODE, header = '' } = {}) {
+  const p = config.PREFIX
+  const cats = {}
+  for (const c of commandList) (cats[c.category] ||= []).push(c)
+  const now = new Date().toLocaleString('en-GB', { timeZone: config.TIMEZONE })
+  let t = header ? header + '\n\n' : ''
+  t += `╭═══ *${config.BOT_NAME.toUpperCase()}* ═══⊷\n`
+  t += `┃ 👤 User: ${name}\n┃ 🔣 Prefix: ${p}\n┃ ⏱️ Uptime: ${uptime()}\n┃ 🕒 ${now}\n┃ 📦 Commands: ${commandList.length}\n`
+  t += `┃ 🌐 Mode: ${mode}\n╰═══════════════⊷\n`
+  for (const [cat, list] of Object.entries(cats)) {
+    t += `\n╭─❏ *${cat.toUpperCase()}*\n`
+    for (const c of list) t += `│ ${p}${c.name}${c.usage ? ' ' + c.usage : ''}\n`
+    t += '╰─────────────\n'
+  }
+  return t
+}
+
 export const commands = [
   {
     name: 'menu', aliases: ['help', 'list'], category: 'general', desc: 'Show all commands',
     async run(ctx) {
       const p = config.PREFIX
-      const cats = {}
-      for (const c of commandList) (cats[c.category] ||= []).push(c)
-      const now = new Date().toLocaleString('en-GB', { timeZone: config.TIMEZONE })
-      let t = `╭═══ *${config.BOT_NAME.toUpperCase()}* ═══⊷\n`
-      t += `┃ 👤 User: ${ctx.pushName}\n┃ 🔣 Prefix: ${p}\n┃ ⏱️ Uptime: ${uptime()}\n┃ 🕒 ${now}\n┃ 📦 Commands: ${commandList.length}\n`
-      t += `┃ 🌐 Mode: ${ctx.mode}\n╰═══════════════⊷\n`
-      for (const [cat, list] of Object.entries(cats)) {
-        t += `\n╭─❏ *${cat.toUpperCase()}*\n`
-        for (const c of list) t += `│ ${p}${c.name}${c.usage ? ' ' + c.usage : ''}\n`
-        t += '╰─────────────\n'
-      }
+      let t = buildMenu({ name: ctx.pushName, mode: ctx.mode })
       t += `\nType ${p}help <command> for details.`
       if (ctx.args[0]) {
         const c = commandList.find((c) => c.name === ctx.args[0] || c.aliases?.includes(ctx.args[0]))

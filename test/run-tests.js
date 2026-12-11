@@ -224,6 +224,12 @@ await test('vv remembers view-once messages as they arrive', async () => {
   assert.match(t, /didn't send this view-once/) // neither copy has media in this fake one
 })
 
+await test('online menu: header plus full command list', async () => {
+  const { buildMenu } = await import('../plugins/general.js')
+  const t = buildMenu({ name: 'Owner', mode: 'private', header: '🟢 back online' })
+  assert.match(t, /^🟢 back online\n\n╭═══ \*SHADOW\*/); assert.match(t, /MULTI-USER/); assert.match(t, /Mode: private/)
+})
+
 // stickers with real media
 execSync('ffmpeg -loglevel error -y -f lavfi -i testsrc=size=640x360:rate=25 -t 3 -pix_fmt yuv420p /tmp/t.mp4')
 const png = await (await import('sharp')).default({ create: { width: 800, height: 400, channels: 4, background: '#663399' } }).png().toBuffer()
