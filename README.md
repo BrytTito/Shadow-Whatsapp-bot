@@ -3,7 +3,7 @@
 Your own WhatsApp bot, built from scratch on the open-source [Baileys](https://github.com/WhiskeySockets/Baileys) library.
 Every line is readable, and it only talks to WhatsApp (plus Google Gemini if you turn on AI). No outside session sites.
 
-## Commands (53)
+## Commands (54)
 
 | Category | Commands |
 |---|---|
@@ -12,7 +12,7 @@ Every line is readable, and it only talks to WhatsApp (plus Google Gemini if you
 | Multi-user | pair, unpair, sessions |
 | Group | kick, add, promote, demote, tagall, hidetag, close, open, link, revoke, setname, setdesc, ginfo, admins, leave |
 | Protection | antilink (off/delete/warn/kick), warn, resetwarn, warns, welcome, goodbye, setwelcome, setgoodbye |
-| Media | sticker (image/GIF/video, `crop`, `pack | author`), take, toimg, vv |
+| Media | sticker (image/GIF/video, `crop`, `pack | author`), take, toimg, vv, antivv (p/g/off) |
 | Tools | afk, filter, stop, del, poll, jid |
 | AI | ai (also reads photos), aireset |
 | Fun | fancy, flip, dice, 8ball, truth, dare |

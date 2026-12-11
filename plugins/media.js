@@ -7,13 +7,37 @@ import { unwrap } from '../lib/context.js'
 // keep the full copy of view-once messages as they arrive, so .vv can open them later
 const viewOnce = new Map()
 const VO_KEYS = ['viewOnceMessage', 'viewOnceMessageV2', 'viewOnceMessageV2Extension']
-export function watch(ctx) {
+const MEDIA_TYPES = ['imageMessage', 'videoMessage', 'audioMessage']
+const hasMedia = (node) => !!(node?.mediaKey && (node.directPath || node.url))
+
+// download a view-once and send it as a normal photo/video/voice note
+async function resend(sock, to, msg, message, note) {
+  const type = Object.keys(message || {}).find((k) => MEDIA_TYPES.includes(k))
+  const node = message[type]
+  const buf = await downloadMediaMessage({ key: msg.key, message }, 'buffer', {}, { reuploadRequest: sock.updateMediaMessage })
+  const caption = `👀 ${note}${node.caption ? `\n${node.caption}` : ''}`
+  const content = type === 'imageMessage' ? { image: buf, caption }
+    : type === 'videoMessage' ? { video: buf, caption }
+      : { audio: buf, mimetype: node.mimetype || 'audio/ogg; codecs=opus', ptt: true }
+  return sock.sendMessage(to, content)
+}
+
+export async function watch(ctx) {
   const raw = ctx.msg.message || {}
-  const inner = ctx.message?.[ctx.type]
-  if (VO_KEYS.some((k) => raw[k]) || inner?.viewOnce) {
-    viewOnce.set(ctx.msg.key.id, ctx.msg)
-    if (viewOnce.size > 200) viewOnce.delete(viewOnce.keys().next().value)
-  }
+  const node = ctx.message?.[ctx.type]
+  if (!(VO_KEYS.some((k) => raw[k]) || node?.viewOnce) || !MEDIA_TYPES.includes(ctx.type)) return false
+  viewOnce.set(ctx.msg.key.id, ctx.msg)
+  if (viewOnce.size > 200) viewOnce.delete(viewOnce.keys().next().value)
+  console.log(`[viewonce] arrived in ${ctx.isGroup ? 'group' : 'chat'} from ${ctx.senderNumber || ctx.sender} on ${ctx.shadow.id}: ${ctx.type} media=${hasMedia(node)}`)
+
+  // anti view-once: p = send to the owner privately, g = re-post in the same chat
+  const mode = ctx.db.settings().antivv || 'off'
+  if (mode === 'off' || ctx.fromMe || !hasMedia(node)) return false
+  const owner = ctx.shadow.isMain ? config.OWNER_NUMBER[0] : ctx.shadow.owners[0]
+  const to = mode === 'g' ? ctx.chat : owner && owner + '@s.whatsapp.net'
+  if (!to) return false
+  const from = ctx.isGroup ? `${ctx.pushName} in ${(await ctx.meta())?.subject || 'a group'}` : ctx.pushName
+  await resend(ctx.sock, to, ctx.msg, ctx.message, `View-once from ${from}`).catch((e) => console.error('[antivv] could not resend:', e.message))
   return false
 }
 
@@ -98,6 +122,17 @@ export const commands = [
         : ctx.senderNumber ? ctx.senderNumber + '@s.whatsapp.net' : ctx.sender
       await ctx.sock.sendMessage(to, content)
       return ctx.react('✅')
+    },
+  },
+  {
+    name: 'antivv', usage: 'p|g|off', desc: 'Auto-reveal view-once: p = sent to you privately, g = re-posted in the same chat', ...M, owner: true,
+    run(ctx) {
+      const v = ctx.args[0]?.toLowerCase()
+      if (!['p', 'g', 'off'].includes(v)) {
+        return ctx.reply(`Anti view-once is *${ctx.db.settings().antivv || 'off'}*.\n${config.PREFIX}antivv p – send every view-once to you privately\n${config.PREFIX}antivv g – re-post it in the same chat\n${config.PREFIX}antivv off – turn it off`)
+      }
+      ctx.db.settings().antivv = v; ctx.db.save()
+      return ctx.reply(v === 'off' ? '✅ Anti view-once turned off.' : `✅ Anti view-once on: view-once messages will be ${v === 'p' ? 'sent to you privately' : 're-posted in the same chat'}.\nWorks only where WhatsApp gives this linked device the media.`)
     },
   },
 ]

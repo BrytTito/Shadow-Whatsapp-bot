@@ -230,6 +230,16 @@ await test('online menu: header plus full command list', async () => {
   assert.match(t, /^🟢 back online\n\n╭═══ \*SHADOW\*/); assert.match(t, /MULTI-USER/); assert.match(t, /Mode: private/)
 })
 
+await test('antivv p/g/off toggles and ignores view-once without media', async () => {
+  assert.match(await send('.antivv p', { from: OWNER }), /sent to you privately/)
+  assert.equal(db.settings().antivv, 'p')
+  sent = []
+  await handleMessage(sock, { key: { remoteJid: GROUP, id: 'VO5', participant: MEMBER }, pushName: 'M', message: { viewOnceMessageV2: { message: { imageMessage: { viewOnce: true } } } } })
+  assert.equal(sent.length, 0) // no media from WhatsApp -> nothing to send, no crash
+  assert.match(await send('.antivv off', { from: OWNER }), /turned off/)
+  assert.match(await send('.antivv p', { from: MEMBER }), /Only the owner/)
+})
+
 // stickers with real media
 execSync('ffmpeg -loglevel error -y -f lavfi -i testsrc=size=640x360:rate=25 -t 3 -pix_fmt yuv420p /tmp/t.mp4')
 const png = await (await import('sharp')).default({ create: { width: 800, height: 400, channels: 4, background: '#663399' } }).png().toBuffer()
