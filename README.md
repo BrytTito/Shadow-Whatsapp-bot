@@ -3,11 +3,12 @@
 Your own WhatsApp bot, built from scratch on the open-source [Baileys](https://github.com/WhiskeySockets/Baileys) library.
 Every line is readable, and it only talks to WhatsApp (plus Google Gemini if you turn on AI). No outside session sites.
 
-## Commands (46)
+## Commands (50)
 
 | Category | Commands |
 |---|---|
-| General | menu / help, ping, alive, owner, mode |
+| General | menu / help, ping, alive, owner |
+| Owner | mode, addsudo, delsudo, sudolist, antidelete (on/chat/off) |
 | Group | kick, add, promote, demote, tagall, hidetag, close, open, link, revoke, setname, setdesc, ginfo, admins, leave |
 | Protection | antilink (off/delete/warn/kick), warn, resetwarn, warns, welcome, goodbye, setwelcome, setgoodbye |
 | Media | sticker (image/GIF/video, `crop`, `pack | author`), take, toimg, vv |
@@ -46,7 +47,7 @@ Restart and `.hello` works. Options: `group: true`, `admin: true`, `botAdmin: tr
 
 ## Tests
 
-`npm test` runs 30 offline checks with a fake WhatsApp connection (no phone needed).
+`npm test` runs 33 offline checks with a fake WhatsApp connection (no phone needed).
 
 ## Safety
 

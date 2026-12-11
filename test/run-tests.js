@@ -160,6 +160,31 @@ await test('ignores its own sent messages', async () => {
   assert.match(await send('.ping', { fromMe: true, from: BOT }), /Pinging/)
 })
 
+await test('addsudo gives owner powers, delsudo removes them', async () => {
+  assert.match(await send('.mode private', { from: ADMIN }), /Only the owner/)
+  assert.match(await send('.addsudo 233500000002', { from: OWNER }), /now an owner/)
+  assert.match(await send('.sudolist', { from: ADMIN }), /233500000002/)
+  assert.match(await send('.delsudo', { from: OWNER, mentions: [ADMIN] }), /no longer an owner/)
+  assert.match(await send('.sudolist', { from: ADMIN }), /Only the owner/)
+})
+await test('addsudo by @lid mention resolves the real number', async () => {
+  assert.match(await send('.addsudo', { from: OWNER, mentions: [MEMBER_LID] }), /233500000003 is now an owner/)
+  await send('.delsudo 233500000003', { from: OWNER })
+})
+await test('antidelete sends deleted message to owner', async () => {
+  await send('.antidelete on', { from: OWNER })
+  await handleMessage(sock, { key: { remoteJid: GROUP, id: 'SECRET1', participant: MEMBER }, pushName: 'M', message: { conversation: 'oops secret' } })
+  sent = []
+  await handleMessage(sock, { key: { remoteJid: GROUP, id: 'REV1', participant: MEMBER }, message: { protocolMessage: { type: 0, key: { id: 'SECRET1', remoteJid: GROUP } } } })
+  assert.equal(sent[0].jid, OWNER); assert.match(sent[0].content.text, /Deleted message[\s\S]*233500000003[\s\S]*Test Group/)
+  assert.equal(sent[1].content.forward.message.conversation, 'oops secret')
+  await send('.antidelete off', { from: OWNER })
+  await handleMessage(sock, { key: { remoteJid: GROUP, id: 'S2', participant: MEMBER }, message: { conversation: 'x' } })
+  sent = []
+  await handleMessage(sock, { key: { remoteJid: GROUP, id: 'REV2', participant: MEMBER }, message: { protocolMessage: { type: 0, key: { id: 'S2' } } } })
+  assert.equal(sent.length, 0)
+})
+
 // stickers with real media
 execSync('ffmpeg -loglevel error -y -f lavfi -i testsrc=size=640x360:rate=25 -t 3 -pix_fmt yuv420p /tmp/t.mp4')
 const png = await (await import('sharp')).default({ create: { width: 800, height: 400, channels: 4, background: '#663399' } }).png().toBuffer()
