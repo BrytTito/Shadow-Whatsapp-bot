@@ -68,7 +68,7 @@ const setText = (key, label) => ({
 
 export const commands = [
   {
-    name: 'antilink', usage: 'off|delete|warn|kick', desc: 'Block links from non-admins', ...G,
+    name: 'antilink', usage: 'off|delete|warn|kick', short: 'Block links from non-admins', desc: 'Block links from non-admins', ...G,
     run(ctx) {
       const g = ctx.db.group(ctx.chat)
       const v = ctx.args[0]?.toLowerCase()

@@ -72,7 +72,7 @@ function pick(ctx, kinds) {
 
 export const commands = [
   {
-    name: 'sticker', aliases: ['s', 'stiker'], usage: '(reply to image/video)', desc: 'Turn an image, GIF or short video into a sticker. Add "crop" to fill the square.', ...M,
+    name: 'sticker', aliases: ['s', 'stiker'], short: 'Image/GIF/video → sticker', usage: '(reply to image/video)', desc: 'Turn an image, GIF or short video into a sticker. Add "crop" to fill the square.', ...M,
     async run(ctx) {
       const media = pick(ctx, ['imageMessage', 'videoMessage'])
       if (!media) return ctx.reply(`Send or reply to an image/video with ${config.PREFIX}sticker`)
@@ -109,7 +109,7 @@ export const commands = [
     },
   },
   {
-    name: 'vv', usage: '(reply to view-once)', desc: 'Re-send a view-once photo/video/voice note to you privately (owner only)', ...M, owner: true,
+    name: 'vv', usage: '(reply to view-once)', short: 'Reveal + save a view-once', desc: 'Re-send a view-once photo/video/voice note to you privately (owner only)', ...M, owner: true,
     async run(ctx) {
       if (!ctx.quoted) return ctx.reply('Reply to a view-once message with ' + config.PREFIX + 'vv')
       // Two copies may hold the media: the quoted copy (filled in when you reply from the phone
@@ -146,7 +146,7 @@ export const commands = [
     },
   },
   {
-    name: 'antivv', usage: 'p|g|off', desc: 'Auto-reveal view-once: p = saved + sent to you privately as normal media, g = re-posted in the same chat', ...M, owner: true,
+    name: 'antivv', usage: 'p|g|off', short: 'Auto-reveal + save view-once', desc: 'Auto-reveal view-once: p = saved + sent to you privately as normal media, g = re-posted in the same chat', ...M, owner: true,
     run(ctx) {
       const v = ctx.args[0]?.toLowerCase()
       if (!['p', 'g', 'off'].includes(v)) {

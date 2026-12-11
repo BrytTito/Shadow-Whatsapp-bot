@@ -24,6 +24,8 @@ export default {
   TIMEZONE: process.env.TZ || 'Africa/Accra',
   // web port so free hosts see the bot as "running" (and for uptime pings)
   PORT: Number(process.env.PORT || 0),
+  // picture sent with the menu (leave the file out to send the menu as plain text)
+  MENU_IMAGE: process.env.MENU_IMAGE || 'media/menu.jpg',
   SESSION_DIR: process.env.SESSION_DIR || 'session',
   DATA_FILE: process.env.DATA_FILE || 'data/database.json',
 }

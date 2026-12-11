@@ -80,7 +80,7 @@ export const commands = [
     },
   },
   {
-    name: 'antidelete', usage: 'on|chat|off', desc: 'Catch messages people delete (on = sent to you privately, chat = re-posted in the same chat)', ...O,
+    name: 'antidelete', usage: 'on|chat|off', short: 'Catch deleted messages', desc: 'Catch messages people delete (on = sent to you privately, chat = re-posted in the same chat)', ...O,
     run(ctx) {
       const v = ctx.args[0]?.toLowerCase()
       if (!['on', 'chat', 'off'].includes(v)) return ctx.reply(`Anti-delete is *${ctx.db.settings().antidelete || 'off'}*.\nUse ${config.PREFIX}antidelete on / chat / off`)

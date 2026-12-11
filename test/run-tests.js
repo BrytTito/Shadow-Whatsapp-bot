@@ -62,6 +62,7 @@ await test(`loads ${count} commands`, () => assert.ok(count >= 40))
 
 await test('menu lists categories', async () => {
   const t = await send('.menu')
+  assert.ok(sent[0].content.image || sent[0].content.text) // picture + caption when media/menu.jpg exists
   for (const c of ['GENERAL', 'GROUP', 'PROTECTION', 'MEDIA', 'TOOLS', 'AI', 'FUN']) assert.match(t, new RegExp(c))
 })
 await test('help for one command', async () => assert.match(await send('.help kick'), /Remove someone/))

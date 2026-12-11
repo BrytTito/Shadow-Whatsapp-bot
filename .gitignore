@@ -6,3 +6,4 @@ logs/
 saved/
 config.env
 *.log
+media/menu.*

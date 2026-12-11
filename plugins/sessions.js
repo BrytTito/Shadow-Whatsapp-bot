@@ -13,7 +13,7 @@ const clean = (a) => (a || '').replace(/\D/g, '')
 
 export const commands = [
   {
-    name: 'pair', usage: 'number', desc: 'Link another WhatsApp number to Shadow (sends back a pairing code)', ...MAIN,
+    name: 'pair', usage: 'number', short: 'Link another number to Shadow', desc: 'Link another WhatsApp number to Shadow (sends back a pairing code)', ...MAIN,
     async run(ctx) {
       if (!mainOnly(ctx)) return
       const number = clean(ctx.args[0])

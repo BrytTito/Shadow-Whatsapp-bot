@@ -11,7 +11,7 @@ const BRANCH = process.env.UPDATE_BRANCH || 'main'
 const VERSION_FILE = path.join(path.dirname(config.DATA_FILE), 'version.json')
 const RESTART_CODE = 3 // start-shadow.bat starts Shadow again when it exits with this
 // never overwritten by an update: your settings, logins, data and the running start script
-const KEEP = [/^config\.env$/, /^session\//, /^sessions\//, /^data\//, /^logs\//, /^saved\//, /^node_modules\//, /\.bat$/]
+const KEEP = [/^config\.env$/, /^session\//, /^sessions\//, /^data\//, /^logs\//, /^saved\//, /^media\/menu\./, /^node_modules\//, /\.bat$/]
 
 const SYS = { category: 'system', owner: true }
 const mainOnly = (ctx) => {
@@ -42,7 +42,7 @@ function npmInstall() {
 
 export const commands = [
   {
-    name: 'update', usage: '[now]', desc: 'Check GitHub for a newer Shadow; "update now" installs it and restarts', ...SYS,
+    name: 'update', usage: '[now]', short: 'Check for updates · now = install + restart', desc: 'Check GitHub for a newer Shadow; "update now" installs it and restarts', ...SYS,
     async run(ctx) {
       if (!mainOnly(ctx)) return
       const latest = await (await gh(`https://api.github.com/repos/${REPO}/commits/${BRANCH}`)).json()
@@ -83,7 +83,7 @@ export const commands = [
     },
   },
   {
-    name: 'reboot', aliases: ['restart'], desc: 'Restart Shadow (all numbers reconnect by themselves)', ...SYS,
+    name: 'reboot', aliases: ['restart'], short: 'Restart Shadow (no new code)', desc: 'Restart Shadow (all numbers reconnect by themselves)', ...SYS,
     async run(ctx) {
       if (!mainOnly(ctx)) return
       await ctx.reply('🔄 Restarting Shadow…')

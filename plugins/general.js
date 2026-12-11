@@ -1,5 +1,6 @@
 // Menu, ping, alive, owner, mode.
 import os from 'node:os'
+import fs from 'node:fs'
 import config from '../config.js'
 import { commandList } from '../lib/handler.js'
 
@@ -12,19 +13,39 @@ const uptime = () => {
   return `${d ? d + 'd ' : ''}${h}h ${m}m`
 }
 
+// send the menu with its picture when there is one (media/menu.jpg), else as text
+export async function sendMenu(sock, jid, text, opts = {}) {
+  if (config.MENU_IMAGE && fs.existsSync(config.MENU_IMAGE)) {
+    try {
+      return await sock.sendMessage(jid, { image: fs.readFileSync(config.MENU_IMAGE), caption: text }, opts)
+    } catch (e) {
+      console.error('menu picture failed, sending text:', e.message)
+    }
+  }
+  return sock.sendMessage(jid, { text }, opts)
+}
+
+// a few words about a command for the menu
+const short = (c) => {
+  const d = (c.short || c.desc || '').split(/ \(|\. |: | — /)[0]
+  return d.length > 48 ? d.slice(0, 46).trimEnd() + '…' : d
+}
+
 // the menu text, also sent automatically when Shadow is linked or comes back online
 export function buildMenu({ name = 'User', mode = config.MODE, header = '' } = {}) {
   const p = config.PREFIX
+  const ORDER = ['general', 'owner', 'system', 'multi-user', 'group', 'protection', 'media', 'tools', 'ai', 'fun']
   const cats = {}
   for (const c of commandList) (cats[c.category] ||= []).push(c)
+  const sorted = Object.entries(cats).sort(([a], [b]) => (ORDER.indexOf(a) + 1 || 99) - (ORDER.indexOf(b) + 1 || 99))
   const now = new Date().toLocaleString('en-GB', { timeZone: config.TIMEZONE })
   let t = header ? header + '\n\n' : ''
   t += `╭═══ *${config.BOT_NAME.toUpperCase()}* ═══⊷\n`
   t += `┃ 👤 User: ${name}\n┃ 🔣 Prefix: ${p}\n┃ ⏱️ Uptime: ${uptime()}\n┃ 🕒 ${now}\n┃ 📦 Commands: ${commandList.length}\n`
   t += `┃ 🌐 Mode: ${mode}\n╰═══════════════⊷\n`
-  for (const [cat, list] of Object.entries(cats)) {
+  for (const [cat, list] of sorted) {
     t += `\n╭─❏ *${cat.toUpperCase()}*\n`
-    for (const c of list) t += `│ ${p}${c.name}${c.usage ? ' ' + c.usage : ''}\n`
+    for (const c of list) t += `│ ${p}${c.name}${c.usage ? ' ' + c.usage : ''}\n│   _${short(c)}_\n`
     t += '╰─────────────\n'
   }
   return t
@@ -42,7 +63,7 @@ export const commands = [
         if (!c) return ctx.reply('No command called ' + ctx.args[0])
         return ctx.reply(`*${p}${c.name}* ${c.usage || ''}\n${c.desc}${c.aliases?.length ? `\nAlso: ${c.aliases.map((a) => p + a).join(', ')}` : ''}`)
       }
-      return ctx.reply(t)
+      return sendMenu(ctx.sock, ctx.chat, t, { quoted: ctx.msg })
     },
   },
   {
