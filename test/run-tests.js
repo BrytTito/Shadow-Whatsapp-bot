@@ -203,6 +203,17 @@ await test('pair rejects local-format numbers', async () => {
   assert.match(await send('.pair 233500000003', { from: MEMBER }), /Only the owner/)
 })
 
+await test('owner messaging from a hidden lid id is still recognised', async () => {
+  const lidSock = { ...sock, signalRepository: { lidMapping: {
+    getPNForLID: async (l) => (l === '7770009@lid' ? '233500000009@s.whatsapp.net' : null),
+    getLIDForPN: async (p) => (p === '233500000009@s.whatsapp.net' ? '8880009@lid' : null),
+  } } }
+  const dm = (id, text) => ({ key: { remoteJid: id, id: 'L' + ++n }, pushName: 'O', message: { conversation: text } })
+  sent = []; await handleMessage(lidSock, dm('7770009@lid', '.sudolist')); assert.match(sent[0].content.text, /Owners/)
+  sent = []; await handleMessage(lidSock, dm('8880009@lid', '.sudolist')); assert.match(sent[0].content.text, /Owners/)
+  sent = []; await handleMessage(lidSock, dm('1234@lid', '.sudolist')); assert.match(sent[0].content.text, /Only the owner/)
+})
+
 // stickers with real media
 execSync('ffmpeg -loglevel error -y -f lavfi -i testsrc=size=640x360:rate=25 -t 3 -pix_fmt yuv420p /tmp/t.mp4')
 const png = await (await import('sharp')).default({ create: { width: 800, height: 400, channels: 4, background: '#663399' } }).png().toBuffer()
