@@ -51,21 +51,27 @@ async function start() {
 
   sock.ev.on('creds.update', saveCreds)
 
-  // first-time login: pairing code if PAIR_NUMBER is set, otherwise a QR code
-  if (!sock.authState.creds.registered && config.PAIR_NUMBER) {
-    setTimeout(async () => {
+  // first-time login: pairing code if PAIR_NUMBER is set, otherwise a QR code.
+  // WhatsApp only accepts a pairing-code request once the socket is ready, which is
+  // when it sends the first QR — so we ask for the code at that moment, once.
+  let pairingAsked = false
+  let usePairing = !!config.PAIR_NUMBER
+
+  sock.ev.on('connection.update', async ({ connection, lastDisconnect, qr }) => {
+    if (qr && usePairing && !pairingAsked && !sock.authState.creds.registered) {
+      pairingAsked = true
       try {
         const code = await sock.requestPairingCode(config.PAIR_NUMBER)
         console.log(`\n🔑 Pairing code: ${code.match(/.{1,4}/g).join('-')}`)
-        console.log('WhatsApp > Linked devices > Link a device > Link with phone number instead\n')
+        console.log('WhatsApp > Linked devices > Link a device > Link with phone number instead')
+        console.log('(the code works for about a minute)\n')
       } catch (e) {
-        console.error('Could not get pairing code:', e.message)
+        console.error('Could not get pairing code:', e?.message || e)
+        console.error('Check PAIR_NUMBER (country code + number, no + or spaces). Showing a QR code instead.\n')
+        usePairing = false
       }
-    }, 3000)
-  }
-
-  sock.ev.on('connection.update', ({ connection, lastDisconnect, qr }) => {
-    if (qr && !config.PAIR_NUMBER) {
+    }
+    if (qr && !usePairing) {
       console.log('\nScan this QR: WhatsApp > Linked devices > Link a device\n')
       qrcode.generate(qr, { small: true })
     }
@@ -100,6 +106,11 @@ async function start() {
     onParticipants(sock, u).catch((e) => console.error('group event error:', e.message))
   })
   sock.ev.on('groups.update', (list) => list.forEach((g) => g.id && forgetGroup(g.id)))
+}
+
+if (config.PAIR_NUMBER && (config.PAIR_NUMBER.startsWith('0') || config.PAIR_NUMBER.length < 10)) {
+  console.log(`⚠️ PAIR_NUMBER "${config.PAIR_NUMBER}" looks wrong. Use the full international number with`)
+  console.log('   the country code and no leading 0 — e.g. 0241234567 in Ghana becomes 233241234567.\n')
 }
 
 fs.mkdirSync(config.SESSION_DIR, { recursive: true })
