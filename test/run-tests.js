@@ -1,0 +1,181 @@
+// Offline tests: fake WhatsApp socket, real command code. Run: node test/run-tests.js
+import fs from 'node:fs'
+import assert from 'node:assert/strict'
+import { execSync } from 'node:child_process'
+
+process.env.DATA_FILE = '/tmp/shadow-test-db.json'
+process.env.OWNER_NUMBER = '233500000009'
+process.env.PREFIX = '.'
+fs.rmSync(process.env.DATA_FILE, { force: true })
+
+const { loadPlugins, handleMessage, commandList, rememberSent } = await import('../lib/handler.js')
+const { imageToSticker, videoToSticker, stickerToImage } = await import('../lib/sticker.js')
+const { onParticipants } = await import('../lib/events.js')
+const db = (await import('../lib/db.js')).default
+
+const GROUP = '120363000000000001@g.us'
+const BOT = '233500000001@s.whatsapp.net'
+const ADMIN = '233500000002@s.whatsapp.net'
+const MEMBER = '233500000003@s.whatsapp.net'
+const MEMBER_LID = '9990003@lid'
+const OWNER = '233500000009@s.whatsapp.net'
+
+let sent = []
+let calls = []
+let botIsAdmin = true
+const sock = {
+  user: { id: '233500000001:7@s.whatsapp.net', lid: '9990001:7@lid' },
+  async sendMessage(jid, content) { sent.push({ jid, content }); return { key: { id: 'S' + sent.length, remoteJid: jid } } },
+  async groupMetadata() {
+    return {
+      id: GROUP, subject: 'Test Group', desc: 'desc', creation: 1700000000, announce: false,
+      participants: [
+        { id: '9990001@lid', phoneNumber: BOT, admin: botIsAdmin ? 'admin' : null },
+        { id: '9990002@lid', phoneNumber: ADMIN, admin: 'superadmin' },
+        { id: MEMBER_LID, phoneNumber: MEMBER, admin: null },
+      ],
+    }
+  },
+  async groupParticipantsUpdate(jid, list, action) { calls.push(['participants', action, list]); return list.map((j) => ({ status: '200', jid: j })) },
+  async groupSettingUpdate(jid, s) { calls.push(['setting', s]) },
+  async groupInviteCode() { return 'ABCDEF123' },
+  async profilePictureUrl() { throw new Error('none') },
+}
+
+let n = 0
+const msg = (text, { from = MEMBER, alt, group = true, mentions, quoted, fromMe = false } = {}) => ({
+  key: group
+    ? { remoteJid: GROUP, id: 'M' + ++n, fromMe, participant: from, participantAlt: alt }
+    : { remoteJid: from, id: 'M' + ++n, fromMe },
+  pushName: 'Tester',
+  message: mentions || quoted
+    ? { extendedTextMessage: { text, contextInfo: { mentionedJid: mentions, ...(quoted || {}) } } }
+    : { conversation: text },
+})
+const send = async (...a) => { sent = []; calls = []; await handleMessage(sock, msg(...a)); return sent.map((s) => s.content.text || s.content.caption || JSON.stringify(Object.keys(s.content))).join('\n') }
+
+let passed = 0
+const test = async (name, fn) => { await fn(); passed++; console.log('✓', name) }
+
+const count = await loadPlugins('plugins')
+await test(`loads ${count} commands`, () => assert.ok(count >= 40))
+
+await test('menu lists categories', async () => {
+  const t = await send('.menu')
+  for (const c of ['GENERAL', 'GROUP', 'PROTECTION', 'MEDIA', 'TOOLS', 'AI', 'FUN']) assert.match(t, new RegExp(c))
+})
+await test('help for one command', async () => assert.match(await send('.help kick'), /Remove someone/))
+await test('ping replies', async () => assert.match(await send('.ping'), /Pinging/))
+await test('unknown command is ignored', async () => assert.equal(await send('.nothing'), ''))
+await test('plain chat is ignored', async () => assert.equal(await send('hello'), ''))
+
+await test('member cannot kick', async () => {
+  assert.match(await send('.kick', { mentions: [ADMIN] }), /Only group admins/)
+  assert.equal(calls.length, 0)
+})
+await test('admin (lid sender) can kick by mention', async () => {
+  const t = await send('.kick', { from: '9990002@lid', alt: ADMIN, mentions: [MEMBER] })
+  assert.deepEqual(calls[0], ['participants', 'remove', [MEMBER]]); assert.match(t, /Removed/)
+})
+await test('kick by reply', async () => {
+  await send('.kick', { from: ADMIN, quoted: { participant: MEMBER_LID, stanzaId: 'Q1', quotedMessage: { conversation: 'hi' } } })
+  assert.deepEqual(calls[0], ['participants', 'remove', [MEMBER_LID]])
+})
+await test('owner can kick without being admin', async () => {
+  await send('.kick', { from: OWNER, mentions: [MEMBER] }); assert.equal(calls[0][1], 'remove')
+})
+await test('bot must be admin', async () => {
+  botIsAdmin = false
+  const { forgetGroup } = await import('../lib/context.js'); forgetGroup(GROUP)
+  assert.match(await send('.kick', { from: ADMIN, mentions: [MEMBER] }), /Make me an admin/)
+  botIsAdmin = true; forgetGroup(GROUP)
+})
+await test('close / open group', async () => {
+  await send('.close', { from: ADMIN }); assert.deepEqual(calls[0], ['setting', 'announcement'])
+  await send('.open', { from: ADMIN }); assert.deepEqual(calls[0], ['setting', 'not_announcement'])
+})
+await test('tagall mentions everyone', async () => {
+  await send('.tagall meeting now', { from: ADMIN })
+  assert.equal(sent[0].content.mentions.length, 3); assert.match(sent[0].content.text, /meeting now/)
+})
+await test('group command in DM is refused', async () => assert.match(await send('.tagall', { group: false, from: ADMIN }), /only works in groups/))
+
+await test('antilink delete', async () => {
+  await send('.antilink delete', { from: ADMIN })
+  const t = await send('join https://chat.whatsapp.com/XYZ', { from: MEMBER })
+  assert.ok(sent.some((s) => s.content.delete)); assert.match(t, /Links aren't allowed/)
+})
+await test('antilink ignores admins and own group link', async () => {
+  assert.equal(await send('see https://example.com', { from: ADMIN }), '')
+  assert.equal(await send('our link https://chat.whatsapp.com/ABCDEF123', { from: MEMBER }), '')
+})
+await test('antilink warn then kick at limit', async () => {
+  await send('.antilink warn', { from: ADMIN })
+  assert.match(await send('www.spam.com', { from: MEMBER }), /warned \(1\/3\)/)
+  await send('www.spam.com', { from: MEMBER })
+  const t = await send('www.spam.com', { from: MEMBER })
+  assert.match(t, /removed/); assert.equal(calls.at(-1)[1], 'remove')
+  await send('.antilink off', { from: ADMIN })
+})
+await test('warn / warns / resetwarn', async () => {
+  assert.match(await send('.warn spamming', { from: ADMIN, mentions: [MEMBER] }), /1\/3/)
+  assert.match(await send('.warns', { from: MEMBER }), /1\/3/)
+  assert.match(await send('.resetwarn', { from: ADMIN, mentions: [MEMBER] }), /cleared/)
+})
+await test('welcome on + message on join', async () => {
+  await send('.welcome on', { from: ADMIN })
+  await send('.setwelcome Hey @user, welcome to @group (@count)', { from: ADMIN })
+  sent = []
+  await onParticipants(sock, { id: GROUP, action: 'add', participants: [{ id: MEMBER_LID, phoneNumber: MEMBER }] })
+  assert.equal(sent[0].content.text, 'Hey @233500000003, welcome to Test Group (3)')
+})
+
+await test('afk set, notice, and return', async () => {
+  await send('.afk sleeping', { from: ADMIN })
+  assert.match(await send('hey', { from: MEMBER, mentions: [ADMIN] }), /AFK.*sleeping/)
+  assert.match(await send('back', { from: ADMIN }), /Welcome back/)
+})
+await test('filters reply and stop', async () => {
+  await send('.filter hi | Hello from Shadow', { from: ADMIN })
+  assert.equal(await send('Hi', { from: MEMBER }), 'Hello from Shadow')
+  await send('.stop hi', { from: ADMIN })
+  assert.equal(await send('hi', { from: MEMBER }), '')
+})
+await test('poll', async () => { await send('.poll Food? | Jollof | Waakye'); assert.deepEqual(sent[0].content.poll.values, ['Jollof', 'Waakye']) })
+await test('fancy text', async () => assert.match(await send('.fancy Shadow'), /𝗦𝗵𝗮𝗱𝗼𝘄/))
+await test('ai without key explains', async () => assert.match(await send('.ai hello'), /GEMINI_API_KEY/))
+
+await test('private mode blocks others, owner still works', async () => {
+  await send('.mode private', { from: OWNER })
+  assert.equal(await send('.ping', { from: MEMBER }), '')
+  assert.match(await send('.ping', { from: OWNER }), /Pinging/)
+  await send('.mode public', { from: OWNER })
+})
+await test('owner-only command refused for others', async () => assert.match(await send('.mode private', { from: ADMIN }), /Only the owner/))
+await test('ignores its own sent messages', async () => {
+  rememberSent('S77')
+  sent = []; await handleMessage(sock, { ...msg('.ping', { fromMe: true }), key: { remoteJid: GROUP, id: 'S77', fromMe: true } })
+  assert.equal(sent.length, 0)
+  // but you typing a command from the bot's own number still works
+  assert.match(await send('.ping', { fromMe: true, from: BOT }), /Pinging/)
+})
+
+// stickers with real media
+execSync('ffmpeg -loglevel error -y -f lavfi -i testsrc=size=640x360:rate=25 -t 3 -pix_fmt yuv420p /tmp/t.mp4')
+const png = await (await import('sharp')).default({ create: { width: 800, height: 400, channels: 4, background: '#663399' } }).png().toBuffer()
+await test('image → sticker with pack name', async () => {
+  const w = await imageToSticker(png, { pack: 'Shadow', author: 'Tito' })
+  assert.equal(w.slice(0, 4).toString(), 'RIFF'); assert.ok(w.includes(Buffer.from('"sticker-pack-name":"Shadow"')))
+})
+await test('video → animated sticker under 1MB', async () => {
+  const w = await videoToSticker(fs.readFileSync('/tmp/t.mp4'), { pack: 'Shadow', author: 'Tito' })
+  assert.ok(w.length < 1024 * 1024); assert.ok(w.includes(Buffer.from('ANIM')))
+})
+await test('sticker → image', async () => {
+  const img = await stickerToImage(await imageToSticker(png, { pack: 'a', author: 'b' }))
+  assert.equal(img.slice(1, 4).toString(), 'PNG')
+})
+
+console.log(`\nAll ${passed} tests passed. ${commandList.length} commands.`)
+await new Promise((r) => setTimeout(r, 700)) // let the db save
+process.exit(0)
