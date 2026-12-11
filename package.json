@@ -12,6 +12,7 @@
   "license": "ISC",
   "type": "module",
   "dependencies": {
+    "adm-zip": "^0.6.1",
     "baileys": "7.2.0",
     "node-webpmux": "^3.2.1",
     "pino": "^10.4.0",

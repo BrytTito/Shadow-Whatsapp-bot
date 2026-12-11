@@ -3,13 +3,14 @@
 Your own WhatsApp bot, built from scratch on the open-source [Baileys](https://github.com/WhiskeySockets/Baileys) library.
 Every line is readable, and it only talks to WhatsApp (plus Google Gemini if you turn on AI). No outside session sites.
 
-## Commands (54)
+## Commands (56)
 
 | Category | Commands |
 |---|---|
 | General | menu / help, ping, alive, owner |
 | Owner | mode, addsudo, delsudo, sudolist, antidelete (on/chat/off) |
 | Multi-user | pair, unpair, sessions |
+| System | update (check GitHub), update now (install + restart), reboot |
 | Group | kick, add, promote, demote, tagall, hidetag, close, open, link, revoke, setname, setdesc, ginfo, admins, leave |
 | Protection | antilink (off/delete/warn/kick), warn, resetwarn, warns, welcome, goodbye, setwelcome, setgoodbye |
 | Media | sticker (image/GIF/video, `crop`, `pack | author`), take, toimg, vv, antivv (p/g/off) |
@@ -45,6 +46,12 @@ Their number then runs Shadow too — with its own settings, in private mode, an
 
 Paired logins live in `sessions/<number>` and are restarted automatically. Each number uses roughly
 50–100 MB of RAM. Only pair people who agree: Shadow can read and send messages on their account.
+
+## Updating
+
+Send `.update` to see if GitHub has newer code, and `.update now` to download it and restart.
+Your `config.env`, logins (`session`, `sessions`), `data` and `logs` are never touched.
+Start Shadow with `start-shadow.bat` so `.reboot` and `.update now` can restart it.
 
 ## Adding your own command
 

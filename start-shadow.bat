@@ -15,5 +15,15 @@ call npm.cmd install --no-audit --no-fund
 echo.
 echo Starting Shadow. Keep this window open - closing it stops the bot.
 echo.
-call npm.cmd start
+:run
+node index.js
+rem exit code 3 = .reboot or .update now asked for a restart
+if %errorlevel%==3 (
+  echo.
+  echo Restarting Shadow...
+  echo.
+  goto run
+)
+echo.
+echo Shadow stopped.
 pause
