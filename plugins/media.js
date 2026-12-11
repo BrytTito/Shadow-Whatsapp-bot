@@ -76,6 +76,9 @@ export const commands = [
       const options = [pick(ctx.quoted.message), saved && pick(unwrap(saved.message))].filter(Boolean)
       if (!options.length) return ctx.reply('Reply to a view-once photo, video or voice note.')
       const found = options.find((o) => o.node.directPath || o.node.url)
+      // what WhatsApp actually sent — written to logs/shadow.log for troubleshooting
+      const describe = (o) => o ? `${o.type}{directPath:${!!o.node.directPath},url:${!!o.node.url},mediaKey:${!!o.node.mediaKey}}` : 'none'
+      console.log(`[vv] account ${ctx.shadow.id} fromMe=${ctx.fromMe} quotedKeys=${Object.keys(ctx.quoted.raw || {}).join(',')} quoted=${describe(pick(ctx.quoted.message))} saved=${describe(saved && pick(unwrap(saved.message)))}`)
       if (!found) {
         return ctx.reply("😕 WhatsApp didn't send this view-once's media to Shadow. View-once media only goes to the phone it was sent to, so reply with .vv from *that phone*, on a number that's linked to Shadow (use .pair to link it).")
       }

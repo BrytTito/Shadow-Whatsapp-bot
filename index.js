@@ -1,11 +1,24 @@
 // Shadow — a WhatsApp bot built on the open-source Baileys library.
 // Runs the main number from config.env plus any numbers paired with .pair
 import http from 'node:http'
+import fs from 'node:fs'
+import util from 'node:util'
 import config from './config.js'
 import { loadPlugins } from './lib/handler.js'
 import { startAll, sessions } from './lib/sessions.js'
 
 const started = Date.now()
+
+// also write everything shown in the window to logs/shadow.log (handy for fixing problems)
+fs.mkdirSync('logs', { recursive: true })
+const logFile = fs.createWriteStream('logs/shadow.log', { flags: 'a' })
+for (const level of ['log', 'error']) {
+  const orig = console[level].bind(console)
+  console[level] = (...a) => {
+    orig(...a)
+    logFile.write(`${new Date().toISOString()} ${util.format(...a)}\n`)
+  }
+}
 
 // small web page so hosts see the bot as alive (and uptime monitors can ping it)
 if (config.PORT) {
