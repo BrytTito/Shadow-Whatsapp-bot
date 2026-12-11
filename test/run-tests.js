@@ -214,6 +214,16 @@ await test('owner messaging from a hidden lid id is still recognised', async () 
   sent = []; await handleMessage(lidSock, dm('1234@lid', '.sudolist')); assert.match(sent[0].content.text, /Only the owner/)
 })
 
+await test('vv explains when WhatsApp gave no media', async () => {
+  const t = await send('.vv', { from: OWNER, quoted: { participant: MEMBER, stanzaId: 'VO9', quotedMessage: { imageMessage: { viewOnce: true } } } })
+  assert.match(t, /didn't give Shadow that media/)
+})
+await test('vv remembers view-once messages as they arrive', async () => {
+  await handleMessage(sock, { key: { remoteJid: GROUP, id: 'VO1', participant: MEMBER }, message: { viewOnceMessageV2: { message: { imageMessage: { viewOnce: true, caption: 'hi' } } } } })
+  const t = await send('.vv', { from: OWNER, quoted: { participant: MEMBER, stanzaId: 'VO1', quotedMessage: { imageMessage: { viewOnce: true } } } })
+  assert.match(t, /didn't give Shadow/) // found the saved copy (still no media in this fake one)
+})
+
 // stickers with real media
 execSync('ffmpeg -loglevel error -y -f lavfi -i testsrc=size=640x360:rate=25 -t 3 -pix_fmt yuv420p /tmp/t.mp4')
 const png = await (await import('sharp')).default({ create: { width: 800, height: 400, channels: 4, background: '#663399' } }).png().toBuffer()

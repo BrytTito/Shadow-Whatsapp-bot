@@ -1,6 +1,21 @@
 // Stickers and media tools.
 import config from '../config.js'
+import { downloadMediaMessage } from 'baileys'
 import { imageToSticker, videoToSticker, stickerToImage, addExif } from '../lib/sticker.js'
+import { unwrap } from '../lib/context.js'
+
+// keep the full copy of view-once messages as they arrive, so .vv can open them later
+const viewOnce = new Map()
+const VO_KEYS = ['viewOnceMessage', 'viewOnceMessageV2', 'viewOnceMessageV2Extension']
+export function watch(ctx) {
+  const raw = ctx.msg.message || {}
+  const inner = ctx.message?.[ctx.type]
+  if (VO_KEYS.some((k) => raw[k]) || inner?.viewOnce) {
+    viewOnce.set(ctx.msg.key.id, ctx.msg)
+    if (viewOnce.size > 200) viewOnce.delete(viewOnce.keys().next().value)
+  }
+  return false
+}
 
 const M = { category: 'media' }
 
@@ -50,19 +65,32 @@ export const commands = [
     },
   },
   {
-    name: 'vv', usage: '(reply to view-once)', desc: 'Re-send a view-once photo/video you received (owner only)', ...M, owner: true,
+    name: 'vv', usage: '(reply to view-once)', desc: 'Re-send a view-once photo/video/voice note to you privately (owner only)', ...M, owner: true,
     async run(ctx) {
-      const media = pick(ctx, ['imageMessage', 'videoMessage', 'audioMessage'])
-      if (!media) return ctx.reply('Reply to a view-once message.')
-      const buf = await ctx.download(media.which)
-      const caption = media.node.caption || ''
-      // send to your own chat, not the group
-      const me = ctx.sock.user.id.split(':')[0] + '@s.whatsapp.net'
-      const content = media.type === 'imageMessage' ? { image: buf, caption }
-        : media.type === 'videoMessage' ? { video: buf, caption }
-          : { audio: buf, mimetype: 'audio/mp4', ptt: true }
-      await ctx.sock.sendMessage(me, content)
-      return ctx.react('👀')
+      if (!ctx.quoted) return ctx.reply('Reply to a view-once message with ' + config.PREFIX + 'vv')
+      // WhatsApp strips the media from the *quoted* copy, so use the full message Shadow saved when it arrived
+      const original = viewOnce.get(ctx.quoted.id)
+      const message = original ? unwrap(original.message) : ctx.quoted.message
+      const type = Object.keys(message || {}).find((k) => ['imageMessage', 'videoMessage', 'audioMessage'].includes(k))
+      if (!type) return ctx.reply('Reply to a view-once photo, video or voice note.')
+      const node = message[type]
+      if (!node.directPath && !node.url) {
+        return ctx.reply("😕 WhatsApp didn't give Shadow that media. This happens when the view-once arrived while Shadow was offline, or when WhatsApp blocks it for linked devices.")
+      }
+      await ctx.react('⏳')
+      const buf = await downloadMediaMessage(
+        { key: original?.key || { remoteJid: ctx.chat, id: ctx.quoted.id, participant: ctx.quoted.sender }, message },
+        'buffer', {}, { reuploadRequest: ctx.sock.updateMediaMessage },
+      )
+      const caption = `👀 View-once${node.caption ? `: ${node.caption}` : ''}`
+      const content = type === 'imageMessage' ? { image: buf, caption }
+        : type === 'videoMessage' ? { video: buf, caption }
+          : { audio: buf, mimetype: node.mimetype || 'audio/ogg; codecs=opus', ptt: true }
+      // send to whoever asked, in their private chat (not the group)
+      const to = ctx.fromMe ? ctx.sock.user.id.split(':')[0] + '@s.whatsapp.net'
+        : ctx.senderNumber ? ctx.senderNumber + '@s.whatsapp.net' : ctx.sender
+      await ctx.sock.sendMessage(to, content)
+      return ctx.react('✅')
     },
   },
 ]
