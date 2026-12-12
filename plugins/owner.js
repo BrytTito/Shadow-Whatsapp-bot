@@ -101,6 +101,32 @@ export const commands = [
     },
   },
   {
+    name: 'autowatch', aliases: ['autoview', 'autoseen'], usage: 'on|off', short: 'Auto-view everyone\'s statuses', desc: 'Automatically view (mark seen) every status update people post', ...O,
+    run(ctx) {
+      const v = ctx.args[0]?.toLowerCase()
+      const cur = !!ctx.db.settings().autowatch
+      if (!['on', 'off'].includes(v)) return ctx.reply(`Auto-watch status is *${cur ? 'on' : 'off'}* (this number).\n${config.PREFIX}autowatch on – view every status automatically\n${config.PREFIX}autowatch off – stop`)
+      ctx.db.settings().autowatch = v === 'on'; ctx.db.save()
+      return ctx.reply(`✅ Auto-watch status *${v}*.`)
+    },
+  },
+  {
+    name: 'autolike', aliases: ['autoreact'], usage: 'on|off | <emoji>', short: 'Auto-like everyone\'s statuses', desc: 'Automatically react to every status update. Optionally set the emoji, e.g. .autolike ❤️', ...O,
+    run(ctx) {
+      const a = ctx.args[0]?.toLowerCase()
+      const s = ctx.db.settings()
+      const cur = !!s.autolike
+      // a single non-on/off argument is treated as the reaction emoji (and turns it on)
+      if (ctx.args[0] && !['on', 'off'].includes(a)) {
+        s.autolike = true; s.autolikeEmoji = ctx.args[0]; ctx.db.save()
+        return ctx.reply(`✅ Auto-like status *on* with ${ctx.args[0]} (this number).`)
+      }
+      if (!['on', 'off'].includes(a)) return ctx.reply(`Auto-like status is *${cur ? 'on' : 'off'}*${cur ? ` (${s.autolikeEmoji || '💚'})` : ''} (this number).\n${config.PREFIX}autolike on – react to every status\n${config.PREFIX}autolike ❤️ – react with a chosen emoji\n${config.PREFIX}autolike off – stop`)
+      s.autolike = a === 'on'; ctx.db.save()
+      return ctx.reply(`✅ Auto-like status *${a}*${a === 'on' ? ` with ${s.autolikeEmoji || '💚'}` : ''}.`)
+    },
+  },
+  {
     name: 'addsudo', aliases: ['addowner'], usage: 'number | @user', desc: 'Give another number owner powers', ...O,
     async run(ctx) {
       const n = await numberOf(ctx)
