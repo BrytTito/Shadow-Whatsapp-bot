@@ -1,63 +1,25 @@
 // Stickers and media tools.
 import config from '../config.js'
-import fs from 'node:fs'
-import path from 'node:path'
-import { downloadMediaMessage } from 'baileys'
 import { imageToSticker, videoToSticker, stickerToImage, addExif } from '../lib/sticker.js'
-import { unwrap } from '../lib/context.js'
+import { capture, get, ensureMedia, resend, contentOf, hasMedia } from '../lib/viewonce.js'
 
-// keep the full copy of view-once messages as they arrive, so .vv can open them later
-const viewOnce = new Map()
-const VO_KEYS = ['viewOnceMessage', 'viewOnceMessageV2', 'viewOnceMessageV2Extension']
-const MEDIA_TYPES = ['imageMessage', 'videoMessage', 'audioMessage']
-const hasMedia = (node) => !!(node?.mediaKey && (node.directPath || node.url))
-
-// keep a copy on this computer: saved/viewonce/<account>/<date>_<sender>.<ext>
-function saveToDisk(sock, msg, type, node, buf) {
-  try {
-    const ext = type === 'imageMessage' ? 'jpg' : type === 'videoMessage' ? 'mp4' : 'ogg'
-    const who = (msg.key.participantAlt || msg.key.participant || msg.key.remoteJidAlt || msg.key.remoteJid || 'unknown').split('@')[0].split(':')[0]
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
-    const dir = path.join('saved', 'viewonce', String(sock.shadow?.id || 'main'))
-    fs.mkdirSync(dir, { recursive: true })
-    const file = path.join(dir, `${stamp}_${who.replace(/[^0-9a-z]/gi, '')}.${ext}`)
-    fs.writeFileSync(file, buf)
-    return file
-  } catch (e) {
-    console.error('[viewonce] could not save to disk:', e.message)
-    return null
-  }
-}
-
-// download a view-once and send it as a normal photo/video/voice note
-async function resend(sock, to, msg, message, note) {
-  const type = Object.keys(message || {}).find((k) => MEDIA_TYPES.includes(k))
-  const node = message[type]
-  const buf = await downloadMediaMessage({ key: msg.key, message }, 'buffer', {}, { reuploadRequest: sock.updateMediaMessage })
-  const file = saveToDisk(sock, msg, type, node, buf)
-  const caption = `👀 ${note}${node.caption ? `\n${node.caption}` : ''}${file ? `\n💾 Saved: ${file}` : ''}`
-  const content = type === 'imageMessage' ? { image: buf, caption }
-    : type === 'videoMessage' ? { video: buf, caption }
-      : { audio: buf, mimetype: node.mimetype || 'audio/ogg; codecs=opus', ptt: true }
-  return sock.sendMessage(to, content)
-}
-
+// View-once: catch the media as it arrives, save it, and reuse it for `.vv`/antivv.
+// All the storage lives in lib/viewonce.js so it survives restarts.
 export async function watch(ctx) {
-  const raw = ctx.msg.message || {}
-  const node = ctx.message?.[ctx.type]
-  if (!(VO_KEYS.some((k) => raw[k]) || node?.viewOnce) || !MEDIA_TYPES.includes(ctx.type)) return false
-  viewOnce.set(ctx.msg.key.id, ctx.msg)
-  if (viewOnce.size > 200) viewOnce.delete(viewOnce.keys().next().value)
-  console.log(`[viewonce] arrived in ${ctx.isGroup ? 'group' : 'chat'} from ${ctx.senderNumber || ctx.sender} on ${ctx.shadow.id}: ${ctx.type} media=${hasMedia(node)}`)
+  const entry = capture(ctx.sock, ctx.msg)
+  if (!entry) return false
+  console.log(`[viewonce] arrived in ${ctx.isGroup ? 'group' : 'chat'} from ${ctx.senderNumber || ctx.sender} on ${ctx.shadow.id}: ${entry.type} media=${hasMedia(entry.node)}`)
 
-  // anti view-once: p = send to the owner privately, g = re-post in the same chat
+  // antivv: p = send to the owner privately, g = re-post in the same chat
   const mode = ctx.db.settings().antivv || 'off'
-  if (mode === 'off' || ctx.fromMe || !hasMedia(node)) return false
+  if (mode === 'off' || ctx.fromMe) return false
+  const buf = await ensureMedia(ctx.sock, entry)
+  if (!buf) return false // WhatsApp gave this device no media to download
   const owner = ctx.shadow.isMain ? config.OWNER_NUMBER[0] : ctx.shadow.owners[0]
   const to = mode === 'g' ? ctx.chat : owner && owner + '@s.whatsapp.net'
   if (!to) return false
   const from = ctx.isGroup ? `${ctx.pushName} in ${(await ctx.meta())?.subject || 'a group'}` : ctx.pushName
-  await resend(ctx.sock, to, ctx.msg, ctx.message, `View-once from ${from}`).catch((e) => console.error('[antivv] could not resend:', e.message))
+  await resend(ctx.sock, to, entry, buf, `👀 View-once from ${from}`).catch((e) => console.error('[antivv] could not resend:', e.message))
   return false
 }
 
@@ -112,36 +74,37 @@ export const commands = [
     name: 'vv', usage: '(reply to view-once)', short: 'Reveal + save a view-once', desc: 'Re-send a view-once photo/video/voice note to you privately (owner only)', ...M, owner: true,
     async run(ctx) {
       if (!ctx.quoted) return ctx.reply('Reply to a view-once message with ' + config.PREFIX + 'vv')
-      // Two copies may hold the media: the quoted copy (filled in when you reply from the phone
-      // that received the view-once) and the full copy Shadow saved when it arrived. Use whichever has it.
-      const MEDIA = ['imageMessage', 'videoMessage', 'audioMessage']
-      const pick = (m) => { const t = Object.keys(m || {}).find((k) => MEDIA.includes(k)); return t ? { message: m, type: t, node: m[t] } : null }
-      const saved = viewOnce.get(ctx.quoted.id)
-      const options = [pick(ctx.quoted.message), saved && pick(unwrap(saved.message))].filter(Boolean)
-      if (!options.length) return ctx.reply('Reply to a view-once photo, video or voice note.')
-      const found = options.find((o) => o.node.directPath || o.node.url)
+      const id = ctx.quoted.id
+      // Two copies may hold the media: the one you replied to (filled in when you reply
+      // from the phone that received the view-once) and the one Shadow saved when the
+      // message arrived. Register both, then use whichever actually has the bytes.
+      const quoted = capture(ctx.sock, {
+        key: { remoteJid: ctx.chat, id, participant: ctx.quoted.sender },
+        message: ctx.quoted.raw || ctx.quoted.message,
+      })
+      const saved = get(id)
+      const usable = (e) => e && (e.buffer || e.file || e.node?.mediaKey || e.node?.url || e.node?.directPath)
+      const picked = usable(saved) ? saved : usable(quoted) ? quoted : saved || quoted
       // what WhatsApp actually sent — written to logs/shadow.log for troubleshooting
-      const describe = (o) => o ? `${o.type}{directPath:${!!o.node.directPath},url:${!!o.node.url},mediaKey:${!!o.node.mediaKey}}` : 'none'
-      console.log(`[vv] account ${ctx.shadow.id} fromMe=${ctx.fromMe} quotedKeys=${Object.keys(ctx.quoted.raw || {}).join(',')} quoted=${describe(pick(ctx.quoted.message))} saved=${describe(saved && pick(unwrap(saved.message)))}`)
-      if (!found) {
-        return ctx.reply("😕 WhatsApp didn't send this view-once's media to Shadow. View-once media only goes to the phone it was sent to, so reply with .vv from *that phone*, on a number that's linked to Shadow (use .pair to link it).")
-      }
-      const { message, type, node } = found
-      const original = found.message === ctx.quoted.message ? null : saved
+      const describe = (e) => e
+        ? `${e.type}{saved:${!!(e.file || e.buffer)},directPath:${!!e.node?.directPath},url:${!!e.node?.url},mediaKey:${!!e.node?.mediaKey}}`
+        : 'none'
+      console.log(`[vv] account ${ctx.shadow.id} fromMe=${ctx.fromMe} quotedKeys=${Object.keys(ctx.quoted.raw || {}).join(',')} quoted=${describe(quoted)} saved=${describe(saved)}`)
+      if (!picked) return ctx.reply('Reply to a view-once photo, video or voice note.')
+
       await ctx.react('⏳')
-      const buf = await downloadMediaMessage(
-        { key: original?.key || { remoteJid: ctx.chat, id: ctx.quoted.id, participant: ctx.quoted.sender }, message },
-        'buffer', {}, { reuploadRequest: ctx.sock.updateMediaMessage },
-      )
-      const file = saveToDisk(ctx.sock, original || { key: { remoteJid: ctx.chat, participant: ctx.quoted.sender } }, type, node, buf)
-      const caption = `👀 View-once${node.caption ? `: ${node.caption}` : ''}${file ? `\n💾 Saved: ${file}` : ''}`
-      const content = type === 'imageMessage' ? { image: buf, caption }
-        : type === 'videoMessage' ? { video: buf, caption }
-          : { audio: buf, mimetype: node.mimetype || 'audio/ogg; codecs=opus', ptt: true }
+      const buf = await ensureMedia(ctx.sock, picked).catch(() => null)
+      if (!buf) {
+        const advice = config.DEVICE === 'android'
+          ? 'WhatsApp sent a placeholder instead of the media this time. Ask the sender to resend it.'
+          : 'Since Nov 2026 WhatsApp withholds view-once media from web-style linked devices.\nFix: add DEVICE=android to config.env, delete the session folder and link again (experimental — WhatsApp Business numbers may refuse).'
+        return ctx.reply(`😕 No view-once media on this device.\n${advice}`)
+      }
+      const caption = `👀 View-once${picked.caption ? `: ${picked.caption}` : ''}${picked.file ? `\n💾 Saved: ${picked.file}` : ''}`
       // send to whoever asked, in their private chat (not the group)
       const to = ctx.fromMe ? ctx.sock.user.id.split(':')[0] + '@s.whatsapp.net'
         : ctx.senderNumber ? ctx.senderNumber + '@s.whatsapp.net' : ctx.sender
-      await ctx.sock.sendMessage(to, content)
+      await ctx.sock.sendMessage(to, contentOf(picked, buf, caption))
       return ctx.react('✅')
     },
   },

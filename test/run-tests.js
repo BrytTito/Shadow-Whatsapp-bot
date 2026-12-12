@@ -217,12 +217,24 @@ await test('owner messaging from a hidden lid id is still recognised', async () 
 
 await test('vv explains when WhatsApp gave no media', async () => {
   const t = await send('.vv', { from: OWNER, quoted: { participant: MEMBER, stanzaId: 'VO9', quotedMessage: { imageMessage: { viewOnce: true } } } })
-  assert.match(t, /didn't send this view-once/)
+  assert.match(t, /No view-once media on this device/)
 })
 await test('vv remembers view-once messages as they arrive', async () => {
   await handleMessage(sock, { key: { remoteJid: GROUP, id: 'VO1', participant: MEMBER }, message: { viewOnceMessageV2: { message: { imageMessage: { viewOnce: true, caption: 'hi' } } } } })
   const t = await send('.vv', { from: OWNER, quoted: { participant: MEMBER, stanzaId: 'VO1', quotedMessage: { imageMessage: { viewOnce: true } } } })
-  assert.match(t, /didn't send this view-once/) // neither copy has media in this fake one
+  assert.match(t, /No view-once media on this device/) // neither copy has media in this fake one
+})
+
+await test('view-once copies merge without losing the downloadable one', async () => {
+  const { capture, get } = await import('../lib/viewonce.js')
+  const key = { remoteJid: GROUP, id: 'VO7', participant: MEMBER }
+  const full = { viewOnceMessageV2: { message: { imageMessage: { viewOnce: true, caption: 'hello', mediaKey: 'k', directPath: '/x' } } } }
+  capture(sock, { key, message: full }, { download: false })
+  assert.equal(get('VO7').caption, 'hello')
+  // WhatsApp sometimes hands a device the wrapper stripped of media keys; that copy
+  // must not replace the one that can still be downloaded.
+  capture(sock, { key, message: { viewOnceMessageV2: { message: { imageMessage: { viewOnce: true } } } } }, { download: false })
+  assert.equal(get('VO7').node.directPath, '/x')
 })
 
 await test('online menu: header plus full command list', async () => {

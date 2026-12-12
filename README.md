@@ -67,10 +67,34 @@ Restart and `.hello` works. Options: `group: true`, `admin: true`, `botAdmin: tr
 
 ## Tests
 
-`npm test` runs 35 offline checks with a fake WhatsApp connection (no phone needed).
+`npm test` runs 36 offline checks with a fake WhatsApp connection (no phone needed).
+
+## View-once (`.vv` and `antivv`)
+
+Since a WhatsApp change in November 2026, view-once photos/videos/voice notes are **not
+delivered to web-style linked devices** (what Shadow looks like by default). WhatsApp sends
+only an empty placeholder, and its "resend from phone" request is ignored for this type.
+This is a server-side decision — no code can recover a placeholder.
+
+The one path that still receives the media is linking the bot as an **Android** companion:
+
+1. Put `DEVICE=android` in `config.env`.
+2. Stop Shadow.
+3. Delete the `session` folder (and `sessions/<number>` for every number added with `.pair`).
+4. Start Shadow again and link it with the QR code or pairing code.
+
+Then view-once media arrives normally, is saved in `saved/viewonce/`, and `.vv` / `antivv`
+work. If WhatsApp only sends a placeholder, `.vv` now says so instead of failing silently.
+
+This is experimental: it needs a fresh link, WhatsApp can close the path at any time, and
+WhatsApp **Business** primary accounts may refuse to link as Android. If it refuses, link
+back with `DEVICE=web` — everything except view-once still works.
 
 ## Safety
 
 - Use a spare number. WhatsApp can ban numbers used by unofficial bots, especially for spam.
 - Never share your `session` folder or `config.env` — anyone with the session can use that WhatsApp.
 - `vv` (view-once) is owner-only and sends the media to your own chat.
+- View-once media is downloaded and kept in `saved/viewonce/` (with `index.json`) as soon as it
+  arrives, so `vv` still works after a restart or once the original download link expires.
+  Delete that folder to clear the copies.

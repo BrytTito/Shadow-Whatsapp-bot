@@ -28,4 +28,8 @@ export default {
   MENU_IMAGE: process.env.MENU_IMAGE || 'media/menu.jpg',
   SESSION_DIR: process.env.SESSION_DIR || 'session',
   DATA_FILE: process.env.DATA_FILE || 'data/database.json',
+  // 'web' (default) or 'android'. WhatsApp withholds view-once media from web-style
+  // linked devices; an Android-style companion still receives it (experimental).
+  // Changing this needs a fresh link: delete session/ and link again.
+  DEVICE: (process.env.DEVICE || 'web').toLowerCase(),
 }
