@@ -33,6 +33,30 @@ async function ask(chat, prompt, { image, persona } = {}) {
   return answer
 }
 
+// ---------- image generation ----------
+// Gemini sends the picture back as base64 in an inlineData part.
+async function generateImage(prompt) {
+  if (!config.GEMINI_API_KEY) throw new Error('No GEMINI_API_KEY set. Get a free one at aistudio.google.com/apikey and add it to config.env')
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${config.AI_IMAGE_MODEL}:generateContent`
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-goog-api-key': config.GEMINI_API_KEY },
+    body: JSON.stringify({
+      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      generationConfig: { responseModalities: ['TEXT', 'IMAGE'] },
+    }),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error?.message || `Image error ${res.status}`)
+  const parts = data.candidates?.[0]?.content?.parts || []
+  const pic = parts.find((p) => p.inlineData?.data)
+  if (!pic) throw new Error(parts.map((p) => p.text).filter(Boolean).join(' ') || 'The AI did not return an image.')
+  return {
+    buffer: Buffer.from(pic.inlineData.data, 'base64'),
+    text: parts.map((p) => p.text).filter(Boolean).join(' ').trim(),
+  }
+}
+
 // ---------- auto-reply ----------
 // Replies only where the owner switched it on, and never to commands. A short cooldown
 // and a "busy" flag keep a lively group from burning the AI quota with parallel calls.
@@ -89,6 +113,24 @@ export const commands = [
       const answer = await ask(ctx.chat, q, { image, persona: ctx.db.group(ctx.chat).persona })
       await ctx.reply(answer)
       return ctx.react('✅')
+    },
+  },
+  {
+    name: 'imagine', aliases: ['image', 'img', 'draw'], usage: 'prompt', category: 'ai', desc: 'Generate a picture from a text prompt',
+    async run(ctx) {
+      if (!ctx.text) return ctx.reply(`Describe the picture you want: ${config.PREFIX}imagine a lion wearing sunglasses`)
+      if (!config.GEMINI_API_KEY) {
+        return ctx.reply('⚠️ Image generation needs a Gemini API key. Get a free one at aistudio.google.com/apikey, add GEMINI_API_KEY to config.env, then restart.')
+      }
+      await ctx.react('🎨')
+      try {
+        const out = await generateImage(ctx.text.slice(0, 1000))
+        await ctx.reply({ image: out.buffer, caption: `🎨 *${ctx.text}*${out.text ? `\n\n${out.text}` : ''}` })
+        return ctx.react('✅')
+      } catch (e) {
+        console.error('imagine failed:', e.message)
+        return ctx.reply(`❌ I could not make that picture. ${e.message}`)
+      }
     },
   },
   {

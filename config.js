@@ -25,6 +25,8 @@ export default {
   AI_NAME: process.env.AI_NAME || 'Tito',
   // who other people are told to ask before they can switch AI auto-reply on
   AI_GATEKEEPER: process.env.AI_GATEKEEPER || 'Goddess Amanda',
+  // model used by .imagine (image generation); change it if your key uses another one
+  AI_IMAGE_MODEL: process.env.AI_IMAGE_MODEL || 'gemini-2.5-flash-image',
   TIMEZONE: process.env.TZ || 'Africa/Accra',
   // web port so free hosts see the bot as "running" (and for uptime pings)
   PORT: Number(process.env.PORT || 0),

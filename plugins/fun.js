@@ -34,6 +34,33 @@ const DARES = [
   'Talk in only emojis for the next 5 messages.',
 ]
 
+const JOKES = [
+  'Why did the scarecrow win an award? Because he was outstanding in his field. 🌾',
+  'Why don\'t scientists trust atoms? Because they make up everything. ⚛️',
+  'What do you call a fake noodle? An impasta. 🍝',
+  'Why did the bicycle fall over? It was two-tired. 🚲',
+  'What do you call a bear with no teeth? A gummy bear. 🐻',
+  'Why did the math book look sad? It had too many problems. 📘',
+  'What do you call cheese that isn\'t yours? Nacho cheese. 🧀',
+  'Why can\'t your nose be 12 inches long? Because then it would be a foot. 👃',
+  'What did the ocean say to the beach? Nothing, it just waved. 🌊',
+  'Why did the smartphone go to therapy? It lost touch with reality. 📱',
+  'What do you call a sleeping dinosaur? A dino-snore. 🦕',
+  'Why was the computer cold? It left its Windows open. 🖥️',
+  'What do you call a fish without eyes? A fsh. 🐟',
+  'Why did the teacher wear sunglasses? The class was too bright. 😎',
+  'What is a ghost\'s favorite fruit? Boo-berries. 👻',
+  'Why did the student eat his homework? The teacher said it was a piece of cake. 🍰',
+  'What do you call a penguin in the desert? Lost. 🐧',
+  'Why did the golfer bring two pairs of pants? In case he got a hole in one. ⛳',
+  'What is orange and sounds like a parrot? A carrot. 🥕',
+  'Why did the cat sit on the computer? To keep an eye on the mouse. 🐱',
+  'What do you call a factory that makes okay products? A satisfactory. 🏭',
+  'Why did the coffee file a police report? It got mugged. ☕',
+  'What did one wall say to the other? I\'ll meet you at the corner. 🧱',
+  'Why are fish so smart? Because they live in schools. 🐠',
+]
+
 const WYR = [
   ['have unlimited data forever', 'never wait in a queue again'],
   ['be able to fly', 'be able to turn invisible'],
@@ -123,6 +150,7 @@ export const commands = [
     name: '8ball', usage: 'question', desc: 'Ask the magic 8-ball', ...F,
     run: (ctx) => ctx.reply(ctx.text ? `🎱 ${pick(['Yes!', 'No.', 'Definitely.', 'Ask again later.', 'Very doubtful.', 'Without a doubt.', 'My sources say no.', 'Maybe…'])}` : 'Ask a question too.'),
   },
+  { name: 'joke', aliases: ['jokes'], desc: 'Tell a random joke', ...F, run: (ctx) => ctx.reply(`😂 ${pick(JOKES)}`) },
   { name: 'truth', desc: 'Get a truth question', ...F, run: (ctx) => ctx.reply('🤔 *Truth:* ' + pick(TRUTHS)) },
   { name: 'dare', desc: 'Get a dare', ...F, run: (ctx) => ctx.reply('😈 *Dare:* ' + pick(DARES)) },
   {

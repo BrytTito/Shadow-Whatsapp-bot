@@ -514,6 +514,20 @@ await test('tito starts and stops a private chat', async () => {
   }
 })
 
+await test('imagine asks for a prompt and a key', async () => {
+  const config = (await import('../config.js')).default
+  const savedKey = config.GEMINI_API_KEY
+  config.GEMINI_API_KEY = ''
+  try {
+    assert.match(await send('.imagine'), /Describe the picture/)
+    assert.match(await send('.imagine a cat'), /GEMINI_API_KEY/)
+    assert.equal(sent.length, 1)
+    assert.equal(sent[0].content.image, undefined)
+  } finally {
+    config.GEMINI_API_KEY = savedKey
+  }
+})
+
 await test('trivia, answer and leaderboard', async () => {
   const { pending } = await import('../plugins/fun.js')
   await send('.trivia', { from: MEMBER })
@@ -530,6 +544,12 @@ await test('trivia, answer and leaderboard', async () => {
 await test('wouldyourather and neverhaveiever', async () => {
   assert.match(await send('.wouldyourather'), /Would you rather/)
   assert.match(await send('.nhie'), /Never have I ever/)
+})
+
+await test('joke tells a joke', async () => {
+  const t = await send('.joke')
+  assert.match(t, /😂/)
+  assert.ok(t.length > 20)
 })
 
 // stickers need FFmpeg, so only run these checks when it is installed

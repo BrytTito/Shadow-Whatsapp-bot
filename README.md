@@ -3,7 +3,7 @@
 Your own WhatsApp bot, built from scratch on the open-source [Baileys](https://github.com/WhiskeySockets/Baileys) library.
 Every line is readable, and it only talks to WhatsApp (plus Google Gemini if you turn on AI). No outside session sites.
 
-## Commands (90)
+## Commands (92)
 
 | Category | Commands |
 |---|---|
@@ -15,8 +15,8 @@ Every line is readable, and it only talks to WhatsApp (plus Google Gemini if you
 | Protection | antilink (off/delete/warn/kick), antiflood, antitag, warn, resetwarn, warnlimit, warns, welcome, goodbye, setwelcome, setgoodbye |
 | Media | sticker (image/GIF/video, `crop`, `pack | author`), take, toimg, vv, antivv (p/g/off — revealed media is also saved in `saved/viewonce/`) |
 | Tools | afk, filter, stop, del, poll, jid, remind, note, calc, define, qr, save, tovn, toaudio |
-| AI | ai (also reads photos), aireset, transcribe, persona, summarise, autoreply, tito |
-| Fun | fancy, flip, dice, 8ball, truth, dare, trivia, top, wouldyourather, neverhaveiever |
+| AI | ai (also reads photos), aireset, transcribe, persona, summarise, autoreply, tito, imagine |
+| Fun | fancy, flip, dice, 8ball, joke, truth, dare, trivia, top, wouldyourather, neverhaveiever |
 
 Type `.menu` in WhatsApp for the full list, `.help kick` for one command.
 
@@ -67,7 +67,7 @@ Restart and `.hello` works. Options: `group: true`, `admin: true`, `botAdmin: tr
 
 ## Tests
 
-`npm test` runs 66 offline checks with a fake WhatsApp connection (no phone needed).
+`npm test` runs 68 offline checks with a fake WhatsApp connection (no phone needed).
 Three extra sticker checks run automatically when FFmpeg is installed.
 
 ## View-once (`.vv` and `antivv`)
@@ -137,6 +137,17 @@ The names come from `AI_GATEKEEPER` and `AI_NAME` in `config.env`.
 
 Safety limits: one reply per chat every 5 seconds, no parallel calls in the same chat, links are
 left to `antilink`, and fixed filters win. It needs `GEMINI_API_KEY`; without a key it stays quiet.
+
+## Image generation
+
+`.imagine a lion wearing sunglasses` asks Gemini for a picture and sends it back.
+It uses the same `GEMINI_API_KEY` as Tito. If your key uses a different image model,
+change `AI_IMAGE_MODEL` in `config.env` (default `gemini-2.5-flash-image`).
+
+## Fun
+
+`.joke` tells a random clean joke. `.truth`, `.dare`, `.trivia`, `.wouldyourather` and
+`.neverhaveiever` keep a chat lively.
 
 ## Safety
 
