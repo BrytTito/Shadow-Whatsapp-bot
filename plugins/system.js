@@ -5,6 +5,7 @@ import { spawn } from 'node:child_process'
 import AdmZip from 'adm-zip'
 import config from '../config.js'
 import { flushAll } from '../lib/db.js'
+import { restartSession } from '../lib/sessions.js'
 
 const REPO = process.env.UPDATE_REPO || 'BrytTito/Shadow-Whatsapp-bot'
 const BRANCH = process.env.UPDATE_BRANCH || 'main'
@@ -14,11 +15,6 @@ const RESTART_CODE = 3 // start-shadow.bat starts Shadow again when it exits wit
 const KEEP = [/^config\.env$/, /^session\//, /^sessions\//, /^data\//, /^logs\//, /^saved\//, /^media\/menu\./, /^node_modules\//, /\.bat$/]
 
 const SYS = { category: 'system', owner: true }
-const mainOnly = (ctx) => {
-  if (ctx.shadow.isMain) return true
-  ctx.reply('This command only works on the main Shadow number.')
-  return false
-}
 
 const current = () => { try { return JSON.parse(fs.readFileSync(VERSION_FILE, 'utf8')).sha } catch { return null } }
 const gh = async (url) => {
@@ -42,9 +38,8 @@ function npmInstall() {
 
 export const commands = [
   {
-    name: 'update', usage: '[now]', short: 'Check for updates · now = install + restart', desc: 'Check GitHub for a newer Shadow; "update now" installs it and restarts', ...SYS,
+    name: 'update', usage: '[now]', short: 'Check for updates · now = install + restart', desc: 'Check GitHub for a newer Shadow; "update now" installs it and restarts the whole bot (new code is shared by every number, so all numbers reconnect). Any number\'s owner can run it.', ...SYS,
     async run(ctx) {
-      if (!mainOnly(ctx)) return
       const latest = await (await gh(`https://api.github.com/repos/${REPO}/commits/${BRANCH}`)).json()
       const have = current()
 
@@ -83,11 +78,14 @@ export const commands = [
     },
   },
   {
-    name: 'reboot', aliases: ['restart'], short: 'Restart Shadow (no new code)', desc: 'Restart Shadow (all numbers reconnect by themselves)', ...SYS,
+    name: 'reboot', aliases: ['restart'], short: 'Restart just your number', desc: 'Reconnect only the number you send this from — the other linked numbers keep running, no new code. Use .update now to reload code for the whole bot.', ...SYS,
     async run(ctx) {
-      if (!mainOnly(ctx)) return
-      await ctx.reply('🔄 Restarting Shadow…')
-      reboot()
+      await ctx.reply('🔄 Reconnecting this number… back in a few seconds.')
+      try {
+        await restartSession(ctx.shadow.id)
+      } catch (e) {
+        await ctx.reply('❌ Could not reconnect: ' + e.message).catch(() => {})
+      }
     },
   },
 ]
