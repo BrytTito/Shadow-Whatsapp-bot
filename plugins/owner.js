@@ -90,6 +90,17 @@ export async function watch(ctx) {
 
 export const commands = [
   {
+    name: 'connectedonly', aliases: ['linkedonly'], usage: 'on|off', short: 'Only linked numbers can use commands', desc: 'When on, only numbers linked to Shadow (the paired accounts) and owners can use commands; everyone else is ignored', ...O,
+    run(ctx) {
+      const v = ctx.args[0]?.toLowerCase()
+      const co = ctx.db.settings().connectedOnly
+      const cur = co === undefined ? config.CONNECTED_ONLY === 'on' : co
+      if (!['on', 'off'].includes(v)) return ctx.reply(`Connected-only is *${cur ? 'on' : 'off'}* (this number only).\n${config.PREFIX}connectedonly on – only linked numbers + owners can use commands\n${config.PREFIX}connectedonly off – anyone can (still subject to mode)`)
+      ctx.db.settings().connectedOnly = v === 'on'; ctx.db.save()
+      return ctx.reply(`✅ Connected-only *${v}*.${v === 'on' ? ' Numbers not linked to Shadow are now ignored.' : ''}`)
+    },
+  },
+  {
     name: 'addsudo', aliases: ['addowner'], usage: 'number | @user', desc: 'Give another number owner powers', ...O,
     async run(ctx) {
       const n = await numberOf(ctx)

@@ -13,6 +13,8 @@ export default {
   OWNER_NAME: process.env.OWNER_NAME || 'Shadow Owner',
   // public = everyone can use commands, private = only the owner
   MODE: (process.env.MODE || 'public').toLowerCase(),
+  // when 'on', only numbers linked to Shadow and owners can use commands (everyone else ignored)
+  CONNECTED_ONLY: (process.env.CONNECTED_ONLY || 'off').toLowerCase(),
   // set this to link with a pairing code instead of scanning a QR (the bot's own number)
   PAIR_NUMBER: (process.env.PAIR_NUMBER || '').replace(/\D/g, ''),
   STICKER_PACK: process.env.STICKER_PACK || 'Shadow',
