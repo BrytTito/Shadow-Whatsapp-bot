@@ -90,6 +90,18 @@ export async function watch(ctx) {
 
 export const commands = [
   {
+    name: 'shadow', usage: 'on|off', short: "Turn THIS number's bot on/off", desc: "Turn this number's Shadow on or off on its own, without touching the other linked numbers. When off it ignores everything until you send .shadow on.", ...O,
+    run(ctx) {
+      const v = ctx.args[0]?.toLowerCase()
+      const off = ctx.db.settings().botOff === true
+      if (!['on', 'off'].includes(v)) {
+        return ctx.reply(`🖤 This number's Shadow is *${off ? 'off 😴' : 'on ✅'}*.\n${config.PREFIX}shadow on – start responding\n${config.PREFIX}shadow off – stop responding (only you can switch it back on)`)
+      }
+      ctx.db.settings().botOff = v === 'off'; ctx.db.save()
+      return ctx.reply(v === 'on' ? '✅ Shadow is now *on* for this number.' : '😴 Shadow is now *off* for this number. Send *.shadow on* to wake it.')
+    },
+  },
+  {
     name: 'connectedonly', aliases: ['linkedonly'], usage: 'on|off', short: 'Only linked numbers can use commands', desc: 'When on, only numbers linked to Shadow (the paired accounts) and owners can use commands; everyone else is ignored', ...O,
     run(ctx) {
       const v = ctx.args[0]?.toLowerCase()
