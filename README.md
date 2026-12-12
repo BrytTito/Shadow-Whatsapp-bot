@@ -142,7 +142,7 @@ left to `antilink`, and fixed filters win. It needs `GEMINI_API_KEY`; without a 
 
 `.imagine a lion wearing sunglasses` asks Gemini for a picture and sends it back.
 It uses the same `GEMINI_API_KEY` as Tito. If your key uses a different image model,
-change `AI_IMAGE_MODEL` in `config.env` (default `gemini-2.5-flash-image`).
+change `AI_IMAGE_MODEL` in `config.env` (default `gemini-3.1-flash-image`).
 
 ## Fun
 
