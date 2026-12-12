@@ -21,6 +21,10 @@ export default {
   // free key from https://aistudio.google.com/apikey
   GEMINI_API_KEY: process.env.GEMINI_API_KEY || '',
   AI_MODEL: process.env.AI_MODEL || 'gemini-2.5-flash',
+  // what the AI assistant calls itself (separate from the bot's own BOT_NAME)
+  AI_NAME: process.env.AI_NAME || 'Tito',
+  // who other people are told to ask before they can switch AI auto-reply on
+  AI_GATEKEEPER: process.env.AI_GATEKEEPER || 'Goddess Amanda',
   TIMEZONE: process.env.TZ || 'Africa/Accra',
   // web port so free hosts see the bot as "running" (and for uptime pings)
   PORT: Number(process.env.PORT || 0),

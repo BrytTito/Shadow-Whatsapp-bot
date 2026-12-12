@@ -117,6 +117,47 @@ export const commands = [
     },
   },
   {
+    name: 'allowai', usage: '[number | @user] | del number', short: 'Let someone use AI auto-reply', desc: 'Approve someone to switch AI auto-reply on in their chats', ...O,
+    async run(ctx) {
+      const s = ctx.db.settings()
+      s.aiAllowed = [...new Set(s.aiAllowed || [])]
+      const p = config.PREFIX
+      const del = ['del', 'delete', 'remove'].includes(ctx.args[0]?.toLowerCase())
+      const wantsList = ['list', 'all'].includes(ctx.args[0]?.toLowerCase())
+        || (!ctx.args.length && !ctx.mentions.length && !ctx.quoted?.sender)
+
+      if (wantsList) {
+        const list = s.aiAllowed.map((n) => `• ${n}`)
+        return ctx.reply([
+          '🤖 *AI auto-reply access*',
+          list.length ? list.join('\n') : 'Nobody else is approved yet.',
+          '',
+          `Approve: ${p}allowai 233241234567`,
+          `Remove: ${p}allowai del 233241234567`,
+          'The owner always has access.',
+        ].join('\n'))
+      }
+
+      const n = await numberOf(ctx)
+      if (!n) return ctx.reply(`Give a full number with country code (e.g. ${p}allowai 233241234567), or tag / reply to them.`)
+      if ([...config.OWNER_NUMBER, ...(s.sudo || [])].includes(n)) {
+        return ctx.reply(`👑 ${n} is already an owner, so they do not need approval.`)
+      }
+
+      if (del) {
+        if (!s.aiAllowed.includes(n)) return ctx.reply(`${n} is not on the AI auto-reply list.`)
+        s.aiAllowed = s.aiAllowed.filter((x) => x !== n); ctx.db.save()
+        return ctx.reply(`🗑️ ${n} can no longer switch AI auto-reply on.`)
+      }
+      if (s.aiAllowed.includes(n)) return ctx.reply(`${n} is already approved for AI auto-reply.`)
+      s.aiAllowed.push(n); ctx.db.save()
+      return ctx.reply([
+        `✅ ${n} can now switch AI auto-reply on.`,
+        'In a group they still need to be a group admin. In their private chat they can switch it on themselves.',
+      ].join('\n'))
+    },
+  },
+  {
     name: 'antidelete', usage: 'on|chat|off', short: 'Catch deleted messages', desc: 'Catch messages people delete (on = sent to you privately, chat = re-posted in the same chat)', ...O,
     run(ctx) {
       const v = ctx.args[0]?.toLowerCase()

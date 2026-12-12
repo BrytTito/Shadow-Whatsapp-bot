@@ -3,12 +3,12 @@
 Your own WhatsApp bot, built from scratch on the open-source [Baileys](https://github.com/WhiskeySockets/Baileys) library.
 Every line is readable, and it only talks to WhatsApp (plus Google Gemini if you turn on AI). No outside session sites.
 
-## Commands (88)
+## Commands (89)
 
 | Category | Commands |
 |---|---|
 | General | menu / help, ping, alive, owner |
-| Owner | mode, addsudo, delsudo, sudolist, antidelete (on/chat/off), stats, backup, restore, broadcast |
+| Owner | mode, addsudo, delsudo, sudolist, allowai, antidelete (on/chat/off), stats, backup, restore, broadcast |
 | Multi-user | pair, unpair, sessions |
 | System | update (check GitHub), update now (install + restart), reboot |
 | Group | kick, add, promote, demote, tagall, hidetag, close, open, link, revoke, setname, setdesc, ginfo, admins, ban, unban, banlist, ephemeral, pin, unpin, rules, setrules, report, leave |
@@ -67,7 +67,7 @@ Restart and `.hello` works. Options: `group: true`, `admin: true`, `botAdmin: tr
 
 ## Tests
 
-`npm test` runs 63 offline checks with a fake WhatsApp connection (no phone needed).
+`npm test` runs 65 offline checks with a fake WhatsApp connection (no phone needed).
 Three extra sticker checks run automatically when FFmpeg is installed.
 
 ## View-once (`.vv` and `antivv`)
@@ -114,16 +114,23 @@ back with `DEVICE=web` — everything except view-once still works.
 - `.broadcast message` (or reply to a photo/video) sends to every group Shadow is in. It only
   works from the number in `OWNER_NUMBER`, and it pauses between groups.
 
-## AI auto-reply
+## AI auto-reply (Tito)
 
-Only the owner can switch this on. It answers normal messages (never commands) and keeps a
-short memory of each chat.
+Tito answers normal messages (never commands) in chats where auto-reply is on, and keeps a
+short memory of each chat. Only the owner can switch it on; anyone else needs approval first.
 
-- `.autoreply on` — reply with AI in **this chat** (group or private).
-- `.autoreply off` — stop replying here.
-- `.autoreply dms on` — answer **every** private chat, even ones you never enabled.
-- `.autoreply all off` — global kill switch; `.autoreply all on` resumes.
+- `.allowai 233XXXXXXXXX` — owner approves someone (tagging or replying also works).
+- `.allowai del 233XXXXXXXXX` — remove their access. `.allowai` lists everyone approved.
+- `.autoreply on` / `.autoreply off` — reply with Tito in **this chat** (group or private).
+  The owner can always do this. An approved person can do it in their own private chat, and in
+  a group only if they are a group admin.
+- `.autoreply dms on` — owner only: answer **every** private chat, even ones never enabled.
+- `.autoreply all off` — owner only: global kill switch; `.autoreply all on` resumes.
 - `.autoreply` — show the current state.
+
+Anyone who tries to switch it on without approval is told:
+`🔒 Sorry, ask Goddess Amanda for permission or contact boss Tito.`
+The names come from `AI_GATEKEEPER` and `AI_NAME` in `config.env`.
 
 Safety limits: one reply per chat every 5 seconds, no parallel calls in the same chat, links are
 left to `antilink`, and fixed filters win. It needs `GEMINI_API_KEY`; without a key it stays quiet.

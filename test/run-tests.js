@@ -418,12 +418,12 @@ await test('persona saves per chat', async () => {
   assert.equal(db.group(GROUP).persona, '')
 })
 
-await test('autoreply is owner-only and remembers the chat', async () => {
+await test('autoreply needs owner approval and remembers the chat', async () => {
   const config = (await import('../config.js')).default
   const savedKey = config.GEMINI_API_KEY
   config.GEMINI_API_KEY = '' // tests must never call the AI service
   try {
-    assert.match(await send('.autoreply on', { from: MEMBER }), /Only the owner/)
+    assert.match(await send('.autoreply on', { from: MEMBER }), /Goddess Amanda/)
     assert.match(await send('.autoreply on', { from: OWNER }), /is \*on\* in this chat/)
     assert.equal(db.group(GROUP).autoReply, true)
     assert.match(await send('.autoreply', { from: OWNER }), /All chats: \*on\*/)
@@ -445,6 +445,45 @@ await test('autoreply master switch and private-chat mode', async () => {
   assert.equal(db.settings().autoreplyDms, true)
   await send('.autoreply dms off', { from: OWNER })
   assert.equal(db.settings().autoreplyDms, false)
+})
+
+await test('allowai approves and revokes AI access', async () => {
+  assert.match(await send('.allowai 233500000003', { from: MEMBER }), /Only the owner/)
+  assert.match(await send('.allowai', { from: OWNER }), /Nobody else is approved/)
+  assert.match(await send('.allowai 233500000009', { from: OWNER }), /already an owner/)
+  assert.match(await send('.allowai 233500000003', { from: OWNER }), /can now switch/)
+  assert.deepEqual(db.settings().aiAllowed, ['233500000003'])
+  assert.match(await send('.allowai 233500000003', { from: OWNER }), /already approved/)
+  assert.match(await send('.allowai del 233500000003', { from: OWNER }), /can no longer/)
+  assert.match(await send('.allowai del 233500000003', { from: OWNER }), /not on the AI auto-reply list/)
+  // a mention works too
+  await send('.allowai', { from: OWNER, mentions: [MEMBER] })
+  assert.deepEqual(db.settings().aiAllowed, ['233500000003'])
+  await send('.allowai del', { from: OWNER, mentions: [MEMBER] })
+  assert.deepEqual(db.settings().aiAllowed, [])
+})
+
+await test('approved users can toggle, others cannot', async () => {
+  await send('.allowai 233500000003', { from: OWNER }) // MEMBER
+  await send('.allowai 233500000002', { from: OWNER }) // ADMIN
+  // approved, but not a group admin
+  assert.match(await send('.autoreply on', { from: MEMBER }), /Only group admins/)
+  // approved group admin
+  assert.match(await send('.autoreply on', { from: ADMIN }), /is \*on\* in this chat/)
+  assert.equal(db.group(GROUP).autoReply, true)
+  // a private chat needs no admin
+  assert.match(await send('.autoreply on', { from: MEMBER, group: false }), /is \*on\* in this chat/)
+  assert.equal(db.group(MEMBER).autoReply, true)
+  // only the owner controls all / dms
+  assert.match(await send('.autoreply all off', { from: ADMIN }), /Goddess Amanda/)
+  // clean up, then revoke
+  await send('.autoreply off', { from: ADMIN })
+  await send('.autoreply off', { from: MEMBER, group: false })
+  assert.equal(db.group(GROUP).autoReply, false)
+  await send('.allowai del 233500000003', { from: OWNER })
+  await send('.allowai del 233500000002', { from: OWNER })
+  assert.match(await send('.autoreply on', { from: MEMBER }), /Goddess Amanda/)
+  assert.equal(db.group(GROUP).autoReply, false)
 })
 
 await test('trivia, answer and leaderboard', async () => {

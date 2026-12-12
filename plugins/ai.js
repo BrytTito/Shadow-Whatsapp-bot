@@ -4,7 +4,7 @@ import config from '../config.js'
 
 const history = new Map() // chat -> recent turns, so follow-up questions make sense
 
-const DEFAULT_SYSTEM = `You are ${config.BOT_NAME}, a friendly WhatsApp assistant. Keep answers short and clear, use WhatsApp formatting (*bold*, _italic_) and no markdown headings.`
+const DEFAULT_SYSTEM = `You are ${config.AI_NAME}, a friendly WhatsApp assistant. Keep answers short and clear, use WhatsApp formatting (*bold*, _italic_) and no markdown headings.`
 
 // one low-level call: extra parts (audio, image) + an optional custom persona
 async function generate(parts, { system, turns = [] } = {}) {
@@ -41,6 +41,8 @@ const busy = new Set()
 const COOLDOWN = 5_000
 const MAX_INPUT = 1500
 const LINK = /(https?:\/\/|www\.|chat\.whatsapp\.com)/i
+// shown to anyone who tries to switch auto-reply on without the owner's approval
+const NO_ACCESS = `🔒 Sorry, ask ${config.AI_GATEKEEPER} for permission or contact boss ${config.AI_NAME}.`
 
 export async function watch(ctx) {
   if (ctx.fromMe || ctx.isCmd) return false
@@ -144,42 +146,50 @@ export const commands = [
   },
   {
     name: 'autoreply', aliases: ['assistant', 'autochat'], usage: 'on|off | all on|off | dms on|off',
-    category: 'ai', owner: true, desc: 'Owner-only: let the AI answer normal messages here',
-    run(ctx) {
+    category: 'ai', desc: 'Let the AI answer normal messages here (owner approves with .allowai)',
+    async run(ctx) {
       const p = config.PREFIX
       const g = ctx.db.group(ctx.chat)
       const s = ctx.db.settings()
       const [a, b] = ctx.args.map((x) => x.toLowerCase())
+      const allowed = ctx.isOwner || (s.aiAllowed || []).includes(ctx.senderNumber)
 
-      if (a === 'all') {
-        if (!['on', 'off'].includes(b)) return ctx.reply(`Use ${p}autoreply all on / ${p}autoreply all off.`)
-        s.autoreply = b === 'on'; ctx.db.save()
-        return ctx.reply(b === 'on'
-          ? '✅ AI auto-reply *resumed* in every chat that has it on.'
-          : '✅ AI auto-reply *suspended* in every chat.')
-      }
-      if (a === 'dm' || a === 'dms') {
-        if (!['on', 'off'].includes(b)) return ctx.reply(`Use ${p}autoreply dms on / ${p}autoreply dms off.`)
+      if (a === 'all' || a === 'dm' || a === 'dms') {
+        if (!ctx.isOwner) return ctx.reply(NO_ACCESS)
+        if (!['on', 'off'].includes(b)) return ctx.reply(`Use ${p}autoreply ${a} on / ${p}autoreply ${a} off.`)
+        if (a === 'all') {
+          s.autoreply = b === 'on'; ctx.db.save()
+          return ctx.reply(b === 'on'
+            ? '✅ AI auto-reply *resumed* in every chat that has it on.'
+            : '✅ AI auto-reply *suspended* in every chat.')
+        }
         s.autoreplyDms = b === 'on'; ctx.db.save()
         return ctx.reply(b === 'on'
           ? '✅ AI will now answer any private chat, even ones you never enabled.'
           : '✅ AI only answers chats you turn it on in.')
       }
+
       if (['on', 'off'].includes(a)) {
+        if (!allowed) return ctx.reply(NO_ACCESS)
+        if (!ctx.isOwner && ctx.isGroup && !(await ctx.isAdmin())) {
+          return ctx.reply('🛡️ Only group admins can switch AI auto-reply on or off in this group.')
+        }
         g.autoReply = a === 'on'; ctx.db.save()
         return ctx.reply(a === 'on'
           ? '✅ AI auto-reply is *on* in this chat. It answers normal messages, not commands.'
           : '✅ AI auto-reply is *off* in this chat.')
       }
+
       return ctx.reply([
-        '🤖 *AI auto-reply*',
+        `🤖 *AI auto-reply* (${config.AI_NAME})`,
         `Here: *${g.autoReply ? 'on' : 'off'}*`,
         `All chats: *${s.autoreply === false ? 'off' : 'on'}*`,
         `Any private chat: *${s.autoreplyDms ? 'on' : 'off'}*`,
         '',
         `${p}autoreply on|off — this chat`,
-        `${p}autoreply all on|off — everywhere`,
-        `${p}autoreply dms on|off — every private chat`,
+        `${p}autoreply all on|off — everywhere (owner)`,
+        `${p}autoreply dms on|off — every private chat (owner)`,
+        `${p}allowai <number> — owner approves someone`,
       ].join('\n'))
     },
   },
