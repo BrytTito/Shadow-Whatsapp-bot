@@ -103,10 +103,18 @@ export async function watch(ctx) {
   lastReply.set(ctx.chat, Date.now())
   busy.add(ctx.chat)
   const prompt = (ctx.isGroup ? `[${ctx.pushName || 'User'}]: ` : '') + body.slice(0, MAX_INPUT)
+  const startedAt = Date.now()
+  const delayMs = Math.max(0, (config.AUTOREPLY_DELAY || 0) * 1000)
   ask(ctx.chat, prompt, { persona: g.persona, training: g.training })
-    .then((answer) => ctx.reply(answer))
-    .catch((e) => console.error('auto-reply failed:', e.message))
-    .finally(() => busy.delete(ctx.chat))
+    .then((answer) => {
+      // hold the reply so it lands ~AUTOREPLY_DELAY seconds after the message (human pace)
+      const wait = Math.max(0, delayMs - (Date.now() - startedAt))
+      setTimeout(() => {
+        ctx.reply(answer).catch((e) => console.error('auto-reply send failed:', e.message))
+        busy.delete(ctx.chat)
+      }, wait)
+    })
+    .catch((e) => { console.error('auto-reply failed:', e.message); busy.delete(ctx.chat) })
   return false // still let antidelete, filters and AFK see the message
 }
 

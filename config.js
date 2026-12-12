@@ -27,6 +27,8 @@ export default {
   AI_NAME: process.env.AI_NAME || 'Tito',
   // who other people are told to ask before they can switch AI auto-reply on
   AI_GATEKEEPER: process.env.AI_GATEKEEPER || 'Goddess Amanda',
+  // how long auto-reply waits before answering, so it feels human and not instant (seconds)
+  AUTOREPLY_DELAY: Number(process.env.AUTOREPLY_DELAY) || 15,
   // model used by .imagine (image generation); change it if your key uses another one
   AI_IMAGE_MODEL: process.env.AI_IMAGE_MODEL || 'gemini-3.1-flash-image',
   TIMEZONE: process.env.TZ || 'Africa/Accra',
