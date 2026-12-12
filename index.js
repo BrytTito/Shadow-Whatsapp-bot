@@ -6,6 +6,7 @@ import util from 'node:util'
 import config from './config.js'
 import { loadPlugins } from './lib/handler.js'
 import { startAll, sessions } from './lib/sessions.js'
+import { startReminders } from './lib/reminders.js'
 
 const started = Date.now()
 
@@ -37,5 +38,6 @@ if (config.PAIR_NUMBER && (config.PAIR_NUMBER.startsWith('0') || config.PAIR_NUM
 const n = await loadPlugins()
 console.log(`🖤 ${config.BOT_NAME} starting — ${n} commands loaded`)
 await startAll()
+startReminders()
 
 process.on('unhandledRejection', (e) => console.error('unhandled:', e?.message || e))

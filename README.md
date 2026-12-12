@@ -3,20 +3,20 @@
 Your own WhatsApp bot, built from scratch on the open-source [Baileys](https://github.com/WhiskeySockets/Baileys) library.
 Every line is readable, and it only talks to WhatsApp (plus Google Gemini if you turn on AI). No outside session sites.
 
-## Commands (56)
+## Commands (87)
 
 | Category | Commands |
 |---|---|
 | General | menu / help, ping, alive, owner |
-| Owner | mode, addsudo, delsudo, sudolist, antidelete (on/chat/off) |
+| Owner | mode, addsudo, delsudo, sudolist, antidelete (on/chat/off), stats, backup, restore, broadcast |
 | Multi-user | pair, unpair, sessions |
 | System | update (check GitHub), update now (install + restart), reboot |
-| Group | kick, add, promote, demote, tagall, hidetag, close, open, link, revoke, setname, setdesc, ginfo, admins, leave |
-| Protection | antilink (off/delete/warn/kick), warn, resetwarn, warns, welcome, goodbye, setwelcome, setgoodbye |
+| Group | kick, add, promote, demote, tagall, hidetag, close, open, link, revoke, setname, setdesc, ginfo, admins, ban, unban, banlist, ephemeral, pin, unpin, rules, setrules, report, leave |
+| Protection | antilink (off/delete/warn/kick), antiflood, antitag, warn, resetwarn, warnlimit, warns, welcome, goodbye, setwelcome, setgoodbye |
 | Media | sticker (image/GIF/video, `crop`, `pack | author`), take, toimg, vv, antivv (p/g/off — revealed media is also saved in `saved/viewonce/`) |
-| Tools | afk, filter, stop, del, poll, jid |
-| AI | ai (also reads photos), aireset |
-| Fun | fancy, flip, dice, 8ball, truth, dare |
+| Tools | afk, filter, stop, del, poll, jid, remind, note, calc, define, qr, save, tovn, toaudio |
+| AI | ai (also reads photos), aireset, transcribe, persona, summarise |
+| Fun | fancy, flip, dice, 8ball, truth, dare, trivia, top, wouldyourather, neverhaveiever |
 
 Type `.menu` in WhatsApp for the full list, `.help kick` for one command.
 
@@ -67,7 +67,8 @@ Restart and `.hello` works. Options: `group: true`, `admin: true`, `botAdmin: tr
 
 ## Tests
 
-`npm test` runs 36 offline checks with a fake WhatsApp connection (no phone needed).
+`npm test` runs 61 offline checks with a fake WhatsApp connection (no phone needed).
+Three extra sticker checks run automatically when FFmpeg is installed.
 
 ## View-once (`.vv` and `antivv`)
 
@@ -90,9 +91,33 @@ This is experimental: it needs a fresh link, WhatsApp can close the path at any 
 WhatsApp **Business** primary accounts may refuse to link as Android. If it refuses, link
 back with `DEVICE=web` — everything except view-once still works.
 
+## Group moderation
+
+- `.ban` keeps someone out: they are removed now, and again automatically if they rejoin.
+  `.banlist` shows who is banned and `.unban` lets them back in.
+- `.antiflood 8 10` warns anyone sending more than 8 messages in 10 seconds.
+- `.antitag warn 8` stops mass mentions (default limit 10). Both accept
+  `off | delete | warn | kick`.
+- `.warnlimit 3` sets how many warnings this group allows before a removal (the default is
+  `WARN_LIMIT` in `config.env`).
+- `.ephemeral 24h` turns on disappearing messages (`off` turns them off).
+- `.pin` / `.unpin` (reply to a message) pin it for 24 hours.
+- `.setrules` saves the rules; every new member gets them in a private message. `.rules` shows them.
+- `.report` (reply to a message) forwards it privately to the group admins and the owner.
+
+## Reminders, notes and backups
+
+- `.remind 1h30m stretch` is stored in `data/reminders.json`, so it still fires after a restart.
+- `.note address | 12 Main St`, then `.note address` to read it; `.note` lists every note.
+- `.backup` sends a zip of the `data/` folder. Reply to that zip with `.restore` to load it back.
+  Shadow restarts itself, so run it with `start-shadow.bat` for the restart to happen.
+- `.broadcast message` (or reply to a photo/video) sends to every group Shadow is in. It only
+  works from the number in `OWNER_NUMBER`, and it pauses between groups.
+
 ## Safety
 
 - Use a spare number. WhatsApp can ban numbers used by unofficial bots, especially for spam.
+- `.broadcast` is owner-only but it is still mass messaging — use it rarely.
 - Never share your `session` folder or `config.env` — anyone with the session can use that WhatsApp.
 - `vv` (view-once) is owner-only and sends the media to your own chat.
 - View-once media is downloaded and kept in `saved/viewonce/` (with `index.json`) as soon as it

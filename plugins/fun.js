@@ -1,4 +1,4 @@
-// Fun: fancy text, coin flip, dice, 8ball, truth/dare.
+// Fun: fancy text, coin flip, dice, 8ball, truth/dare, trivia and party prompts.
 import config from '../config.js'
 
 const F = { category: 'fun' }
@@ -34,6 +34,79 @@ const DARES = [
   'Talk in only emojis for the next 5 messages.',
 ]
 
+const WYR = [
+  ['have unlimited data forever', 'never wait in a queue again'],
+  ['be able to fly', 'be able to turn invisible'],
+  ['always be 10 minutes early', 'always be 10 minutes late'],
+  ['eat only jollof for a year', 'never eat rice again'],
+  ['know how you die', 'know when you die'],
+  ['have a personal chef', 'have a personal driver'],
+  ['live without music', 'live without movies'],
+  ['be the smartest person in the room', 'be the funniest person in the room'],
+]
+const NHIE = [
+  'pretended to be sick to skip school or work.',
+  'sent a message to the wrong person and panicked.',
+  'sung loudly in the shower.',
+  'fallen asleep during a call.',
+  'eaten food that fell on the floor.',
+  'stalked an ex on social media.',
+  'cried during a movie.',
+  'forgotten someone\'s name while talking to them.',
+]
+
+// ---------- trivia ----------
+const LETTERS = ['A', 'B', 'C', 'D']
+const QUESTIONS = [
+  { q: 'What is the capital of Ghana?', options: ['Kumasi', 'Accra', 'Tamale', 'Takoradi'], answer: 1 },
+  { q: 'How many continents are there?', options: ['5', '6', '7', '8'], answer: 2 },
+  { q: 'Which planet is known as the Red Planet?', options: ['Venus', 'Mars', 'Jupiter', 'Mercury'], answer: 1 },
+  { q: 'What is the largest ocean on Earth?', options: ['Atlantic', 'Indian', 'Arctic', 'Pacific'], answer: 3 },
+  { q: 'How many sides does a hexagon have?', options: ['5', '6', '7', '8'], answer: 1 },
+  { q: 'Who wrote "Things Fall Apart"?', options: ['Wole Soyinka', 'Chinua Achebe', 'Ngũgĩ wa Thiong\'o', 'Ama Ata Aidoo'], answer: 1 },
+  { q: 'What gas do plants take in from the air?', options: ['Oxygen', 'Nitrogen', 'Carbon dioxide', 'Hydrogen'], answer: 2 },
+  { q: 'What is 9 × 7?', options: ['56', '63', '72', '81'], answer: 1 },
+  { q: 'Which country hosted the 2022 FIFA World Cup?', options: ['Russia', 'Brazil', 'Qatar', 'South Africa'], answer: 2 },
+  { q: 'What is the chemical symbol for gold?', options: ['Ag', 'Au', 'Gd', 'Go'], answer: 1 },
+  { q: 'How many players are on a football team on the pitch?', options: ['9', '10', '11', '12'], answer: 2 },
+  { q: 'What is the longest river in Africa?', options: ['Congo', 'Niger', 'Zambezi', 'Nile'], answer: 3 },
+  { q: 'Which language has the most native speakers?', options: ['English', 'Hindi', 'Mandarin Chinese', 'Spanish'], answer: 2 },
+  { q: 'What does "HTTP" stand for?', options: ['HyperText Transfer Protocol', 'High Transfer Text Program', 'Hyperlink Text Transport', 'Home Tool Transfer Protocol'], answer: 0 },
+  { q: 'How many minutes are in a full day?', options: ['1,200', '1,440', '1,680', '2,400'], answer: 1 },
+]
+
+export const pending = new Map() // chat -> current trivia question state
+
+export async function watch(ctx) {
+  const current = pending.get(ctx.chat)
+  if (!current || ctx.fromMe || ctx.isCmd) return false
+  const body = String(ctx.body || '').trim().toUpperCase()
+  if (body.length > 1) return false
+  const index = LETTERS.indexOf(body)
+  if (index < 0) return false
+
+  if (index !== current.answer) {
+    await ctx.reply('❌ Not quite — try again (A, B, C or D).')
+    return true
+  }
+
+  clearTimeout(current.timer)
+  pending.delete(ctx.chat)
+  const key = ctx.sender
+  const scores = ctx.db.group(ctx.chat).trivia
+  const row = scores[key] || { name: ctx.pushName, score: 0 }
+  row.score += 1
+  row.name = ctx.pushName || row.name
+  scores[key] = row
+  ctx.db.save()
+  const correct = current.options[current.answer]
+  await ctx.reply({
+    text: `✅ Correct — *${correct}*! ${'@' + ctx.sender.split('@')[0]} now has *${row.score}* point${row.score === 1 ? '' : 's'}. 🎉`,
+    mentions: [ctx.sender],
+  })
+  return true
+}
+
 export const commands = [
   {
     name: 'fancy', usage: 'text', desc: 'Write text in fancy fonts', ...F,
@@ -52,4 +125,48 @@ export const commands = [
   },
   { name: 'truth', desc: 'Get a truth question', ...F, run: (ctx) => ctx.reply('🤔 *Truth:* ' + pick(TRUTHS)) },
   { name: 'dare', desc: 'Get a dare', ...F, run: (ctx) => ctx.reply('😈 *Dare:* ' + pick(DARES)) },
+  {
+    name: 'wouldyourather', aliases: ['wyr'], desc: 'A would-you-rather question', ...F,
+    run(ctx) {
+      const [a, b] = pick(WYR)
+      return ctx.reply(`🤔 *Would you rather…*\n🅰️ ${a}\n🅱️ ${b}\n\nVote with A or B!`)
+    },
+  },
+  {
+    name: 'neverhaveiever', aliases: ['nhie'], desc: 'A never-have-I-ever prompt', ...F,
+    run(ctx) {
+      return ctx.reply(`🙋 *Never have I ever…*\n${pick(NHIE)}\n\nIf you have, drop a 🤚.`)
+    },
+  },
+  {
+    name: 'trivia', usage: '', desc: 'Answer a trivia question (A-D, 60 seconds)', ...F,
+    async run(ctx) {
+      const old = pending.get(ctx.chat)
+      if (old) clearTimeout(old.timer)
+      const q = pick(QUESTIONS)
+      const id = Date.now() + Math.random()
+      const entry = { id, answer: q.answer, options: q.options, timer: null }
+      entry.timer = setTimeout(() => {
+        const current = pending.get(ctx.chat)
+        if (!current || current.id !== id) return
+        pending.delete(ctx.chat)
+        ctx.sock.sendMessage(ctx.chat, {
+          text: `⌛ Time's up! The answer was *${LETTERS[q.answer]}) ${q.options[q.answer]}*.`,
+        }).catch(() => {})
+      }, 60_000)
+      entry.timer.unref?.()
+      pending.set(ctx.chat, entry)
+      return ctx.reply(`🧠 *Trivia*\n${q.q}\n\n${q.options.map((o, i) => `${LETTERS[i]}) ${o}`).join('\n')}\n\nAnswer A, B, C or D within 60 seconds.`)
+    },
+  },
+  {
+    name: 'top', aliases: ['triviatop', 'leaderboard'], desc: 'Trivia leaderboard for this chat', ...F,
+    run(ctx) {
+      const scores = ctx.db.group(ctx.chat).trivia
+      const rows = Object.entries(scores).sort((a, b) => b[1].score - a[1].score).slice(0, 10)
+      if (!rows.length) return ctx.reply(`No scores yet. Play ${config.PREFIX}trivia!`)
+      const medals = ['🥇', '🥈', '🥉']
+      return ctx.reply(`🏆 *Trivia top*\n${rows.map(([, r], i) => `${medals[i] || `${i + 1}.`} ${r.name || 'Player'} — ${r.score}`).join('\n')}`)
+    },
+  },
 ]

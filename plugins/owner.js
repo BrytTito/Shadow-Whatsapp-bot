@@ -1,6 +1,13 @@
-// Owner tools: extra owner numbers (sudo) and anti-delete.
+// Owner tools: extra owner numbers (sudo), anti-delete, stats, backups and broadcast.
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import AdmZip from 'adm-zip'
 import config from '../config.js'
 import { findParticipant, digits } from '../lib/context.js'
+import { commandList, stats } from '../lib/handler.js'
+import { discardAll } from '../lib/db.js'
+import { sessions } from '../lib/sessions.js'
 
 const O = { category: 'owner', owner: true }
 
@@ -16,6 +23,36 @@ async function numberOf(ctx) {
     if (p?.phoneNumber) return digits(p.phoneNumber)
   }
   return null
+}
+
+// ---------- stats / backup / broadcast helpers ----------
+const up = (ms) => {
+  let s = Math.floor(ms / 1000)
+  const d = Math.floor(s / 86400); s %= 86400
+  const h = Math.floor(s / 3600); s %= 3600
+  return `${d ? d + 'd ' : ''}${h}h ${Math.floor(s / 60)}m`
+}
+
+const MEDIA = {
+  imageMessage: 'image', videoMessage: 'video', audioMessage: 'audio',
+  documentMessage: 'document', stickerMessage: 'sticker',
+}
+
+// what to send for .broadcast: the typed text, or the media being replied to
+async function broadcastContent(ctx) {
+  const which = ctx.quoted?.type && MEDIA[ctx.quoted.type] ? 'quoted' : MEDIA[ctx.type] ? 'self' : null
+  if (!which) return ctx.text ? { text: ctx.text } : null
+  const type = which === 'quoted' ? ctx.quoted.type : ctx.type
+  const node = which === 'quoted' ? ctx.quoted.message[type] : ctx.message[type]
+  const buf = await ctx.download(which)
+  const caption = ctx.text || undefined
+  switch (MEDIA[type]) {
+    case 'image': return { image: buf, caption }
+    case 'video': return { video: buf, caption }
+    case 'audio': return { audio: buf, mimetype: node?.mimetype || 'audio/ogg; codecs=opus', ptt: !!node?.ptt }
+    case 'document': return { document: buf, mimetype: node?.mimetype || 'application/octet-stream', fileName: node?.fileName || 'file', caption }
+    default: return { sticker: buf }
+  }
 }
 
 // ---------- anti-delete ----------
@@ -87,6 +124,92 @@ export const commands = [
       ctx.db.settings().antidelete = v; ctx.db.save()
       if (v === 'off') cache.clear()
       return ctx.reply(`✅ Anti-delete *${v}*.${v === 'on' ? ' Deleted messages will be sent to your private chat.' : ''}${v !== 'off' ? '\nIt only catches messages sent after it was turned on.' : ''}`)
+    },
+  },
+  {
+    name: 'stats', desc: 'Owner dashboard: uptime, memory, logins and counters', ...O,
+    run(ctx) {
+      const mem = process.memoryUsage()
+      const all = [...sessions.values()]
+      const online = all.filter((s) => s.status === 'online').length
+      const raw = ctx.db.raw()
+      return ctx.reply([
+        `📊 *${config.BOT_NAME} stats*`,
+        `⏱️ Bot up: ${up(Date.now() - stats.started)}`,
+        `💾 RAM: ${Math.round(mem.rss / 1048576)} MB`,
+        `🖥️ ${os.platform()} · Node ${process.version}`,
+        `📨 Messages handled: ${stats.messages}`,
+        `⚙️ Commands run: ${stats.commands}`,
+        `🔗 Logins online: ${online}/${all.length}`,
+        `👥 Groups in settings: ${Object.keys(raw.groups || {}).length}`,
+        `🙋 People seen: ${Object.keys(raw.users || {}).length}`,
+        `📦 Commands available: ${commandList.length}`,
+      ].join('\n'))
+    },
+  },
+  {
+    name: 'backup', aliases: ['backupdb'], desc: 'Send a zip of the data folder to you', ...O,
+    async run(ctx) {
+      const dir = path.dirname(config.DATA_FILE)
+      if (!dir || dir === '.') return ctx.reply('Set DATA_FILE to a folder (like data/database.json) before using backup.')
+      if (!fs.existsSync(dir)) return ctx.reply('There is no data folder to back up yet.')
+      const zip = new AdmZip()
+      zip.addLocalFolder(dir, 'data')
+      const buf = zip.toBuffer()
+      const day = new Date().toISOString().slice(0, 10)
+      return ctx.sock.sendMessage(ctx.chat, {
+        document: buf,
+        mimetype: 'application/zip',
+        fileName: `shadow-data-${day}.zip`,
+        caption: `💾 Backup of ${dir}/ (${Math.round(buf.length / 1024)} KB)`,
+      }, { quoted: ctx.msg })
+    },
+  },
+  {
+    name: 'restore', desc: 'Replace the data folder from a replied .zip backup', ...O,
+    async run(ctx) {
+      if (ctx.quoted?.type !== 'documentMessage') return ctx.reply('Reply to a Shadow backup .zip file.')
+      const buf = await ctx.download('quoted')
+      let zip
+      try { zip = new AdmZip(buf) } catch { return ctx.reply('That file is not a zip I can read.') }
+      const entries = zip.getEntries().filter((e) => !e.isDirectory
+        && /^data\/[^/]+\.json$/.test(e.entryName) && e.entryName !== 'data/version.json')
+      if (!entries.length) return ctx.reply('That zip has no data/*.json files, so I left everything alone.')
+
+      discardAll() // stop pending saves from writing the old data back over the restored files
+      const dir = path.dirname(config.DATA_FILE)
+      for (const e of entries) {
+        const name = e.entryName.replace(/^data\//, '')
+        fs.mkdirSync(dir, { recursive: true })
+        fs.writeFileSync(path.join(dir, name), e.getData())
+      }
+      await ctx.reply(`✅ Restored ${entries.length} settings file${entries.length === 1 ? '' : 's'}. Restarting to load them…`)
+      setTimeout(() => process.exit(3), 1000) // 3 = start-shadow.bat starts Shadow again
+    },
+  },
+  {
+    name: 'broadcast', aliases: ['bc'], usage: 'message', desc: 'Send a message to every group (owner number only)', ...O,
+    async run(ctx) {
+      if (!ctx.fromMe && !config.OWNER_NUMBER.includes(ctx.senderNumber)) {
+        return ctx.reply('🔒 Broadcast is limited to the owner number in config.env.')
+      }
+      const content = await broadcastContent(ctx)
+      if (!content) return ctx.reply(`Write a message, or reply to a photo/video/voice note: ${config.PREFIX}broadcast Hello everyone`)
+      const all = await ctx.sock.groupFetchAllParticipating().catch(() => ({}))
+      const groups = Object.keys(all || {}).filter((j) => j.endsWith('@g.us'))
+      if (!groups.length) return ctx.reply('I am not in any groups.')
+
+      await ctx.reply(`📣 Broadcasting to ${groups.length} group${groups.length === 1 ? '' : 's'}…`)
+      let ok = 0
+      let failed = 0
+      for (let i = 0; i < groups.length; i++) {
+        try {
+          await ctx.sock.sendMessage(groups[i], content)
+          ok++
+        } catch { failed++ }
+        if (i < groups.length - 1) await new Promise((r) => setTimeout(r, 1200)) // go easy on WhatsApp
+      }
+      return ctx.reply(`✅ Broadcast sent to *${ok}* group${ok === 1 ? '' : 's'}.${failed ? `\n⚠️ ${failed} failed.` : ''}`)
     },
   },
 ]

@@ -1,5 +1,11 @@
-// Utilities: AFK, auto-reply filters, delete, poll, quoted info.
+// Utilities: AFK, filters, delete, poll, reminders, notes, calculator, dictionary,
+// QR codes, saving media, voice-note switches and quoted info.
+import fs from 'node:fs'
+import path from 'node:path'
+import QRCode from 'qrcode'
 import config from '../config.js'
+import { calc, pretty } from '../lib/calc.js'
+import { addReminder, human, parseWhen } from '../lib/reminders.js'
 
 const T = { category: 'tools' }
 const at = (jid) => '@' + jid.split('@')[0]
@@ -32,6 +38,11 @@ export async function watch(ctx) {
   }
   return false
 }
+
+// only admins (or the owner) may change group-wide notes
+const canEdit = async (ctx) => !ctx.isGroup || ctx.isOwner || (await ctx.isAdmin())
+
+const MEDIA = { imageMessage: 'jpg', videoMessage: 'mp4', audioMessage: 'ogg', stickerMessage: 'webp', documentMessage: 'bin' }
 
 export const commands = [
   {
@@ -96,4 +107,132 @@ export const commands = [
     name: 'jid', desc: 'Show the ID of this chat (or of who you reply to)', ...T,
     run: (ctx) => ctx.reply(ctx.quoted?.sender || ctx.chat),
   },
+  {
+    name: 'remind', aliases: ['reminder'], usage: '10m text', desc: 'Remind you later (survives restarts)', ...T,
+    run(ctx) {
+      const parsed = parseWhen(ctx.text)
+      if (!parsed) return ctx.reply(`Use: ${config.PREFIX}remind 10m drink water\nUnits: s, m, h, d — for example 1h30m.`)
+      if (!parsed.text) return ctx.reply(`Add what to remind you about: ${config.PREFIX}remind 10m drink water`)
+      addReminder({ account: ctx.shadow?.id, chat: ctx.chat, sender: ctx.sender, text: parsed.text, at: Date.now() + parsed.ms })
+      return ctx.reply(`⏰ Okay, I'll remind you in ${human(parsed.ms)}:\n_"${parsed.text}"_`)
+    },
+  },
+  {
+    name: 'note', usage: '[name | text]', desc: 'Save and share notes in this chat', ...T,
+    async run(ctx) {
+      const notes = ctx.db.group(ctx.chat).notes
+      const args = ctx.text.trim()
+
+      if (!args) {
+        const names = Object.keys(notes)
+        return ctx.reply(names.length
+          ? `📝 *Notes here*\n${names.map((n) => '• ' + n).join('\n')}\n\nRead one with ${config.PREFIX}note name`
+          : `No notes yet. Save one with ${config.PREFIX}note address | 12 Main St`)
+      }
+
+      const del = args.match(/^(?:del|delete|remove)\s+(.+)$/i)
+      if (del) {
+        if (!(await canEdit(ctx))) return ctx.reply('Only admins can remove notes.')
+        const name = del[1].trim().toLowerCase()
+        if (!notes[name]) return ctx.reply(`No note called "${name}".`)
+        delete notes[name]; ctx.db.save()
+        return ctx.reply(`🗑️ Note "${name}" removed.`)
+      }
+
+      const [head, ...rest] = args.split('|')
+      const name = head.trim().toLowerCase()
+      const body = rest.join('|').trim()
+      if (body || (ctx.quoted?.text && !notes[name])) {
+        if (!(await canEdit(ctx))) return ctx.reply('Only admins can save notes.')
+        if (!name) return ctx.reply(`Use: ${config.PREFIX}note address | 12 Main St`)
+        notes[name] = body || ctx.quoted.text
+        ctx.db.save()
+        return ctx.reply(`✅ Saved note "${name}".`)
+      }
+      if (notes[name]) return ctx.reply(`📝 *${name}*\n${notes[name]}`)
+      return ctx.reply(`No note called "${name}". See ${config.PREFIX}note for the list.`)
+    },
+  },
+  {
+    name: 'calc', aliases: ['calculate'], usage: '2*(3+4)', desc: 'Do arithmetic safely', ...T,
+    run(ctx) {
+      try {
+        return ctx.reply(`🧮 *${ctx.text.trim()} = ${pretty(calc(ctx.text))}*`)
+      } catch (e) {
+        return ctx.reply(`🚫 ${e.message}`)
+      }
+    },
+  },
+  {
+    name: 'define', aliases: ['dictionary'], usage: 'word', desc: 'Look up a word in the dictionary', ...T,
+    async run(ctx) {
+      const word = ctx.text.trim().split(/\s+/)[0]
+      if (!word) return ctx.reply(`Use: ${config.PREFIX}define serendipity`)
+      let res
+      try {
+        res = await fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(word)}`)
+      } catch {
+        return ctx.reply("😕 I couldn't reach the dictionary. Check Shadow's internet and try again.")
+      }
+      if (!res.ok) return ctx.reply(`😕 No definition found for "${word}".`)
+      const data = await res.json().catch(() => null)
+      const entry = Array.isArray(data) ? data[0] : null
+      const meanings = (entry?.meanings || []).slice(0, 2).map((m) => {
+        const d = m.definitions?.find((x) => x.definition)
+        return d ? `• _${m.partOfSpeech || 'word'}_ — ${d.definition}` : ''
+      }).filter(Boolean)
+      if (!meanings.length) return ctx.reply(`😕 No definition found for "${word}".`)
+      return ctx.reply(`📖 *${entry.word || word}*\n${meanings.join('\n')}`)
+    },
+  },
+  {
+    name: 'qr', usage: 'text or link', desc: 'Turn text or a link into a QR code', ...T,
+    async run(ctx) {
+      if (!ctx.text) return ctx.reply(`Use: ${config.PREFIX}qr https://example.com`)
+      if (ctx.text.length > 1000) return ctx.reply('That is too long for a QR code (max 1000 characters).')
+      const png = await QRCode.toBuffer(ctx.text, { type: 'png', margin: 1, width: 512 })
+      return ctx.sock.sendMessage(ctx.chat, { image: png, caption: `🔳 QR code for:\n${ctx.text}` }, { quoted: ctx.msg })
+    },
+  },
+  {
+    name: 'save', usage: '(reply to media)', desc: 'Keep a photo, video, voice note or document in saved/', ...T,
+    async run(ctx) {
+      const which = ctx.quoted?.type && MEDIA[ctx.quoted.type] ? 'quoted' : MEDIA[ctx.type] ? 'self' : null
+      if (!which) return ctx.reply('Reply to a photo, video, voice note, sticker or document.')
+      const node = which === 'quoted' ? ctx.quoted.message[ctx.quoted.type] : ctx.message[ctx.type]
+      const buf = await ctx.download(which)
+      const when = new Date().toISOString().slice(0, 10)
+      const who = String((ctx.quoted?.sender || ctx.sender) || 'unknown').split('@')[0].split(':')[0].replace(/\D/g, '') || 'unknown'
+      let ext = '.' + MEDIA[which === 'quoted' ? ctx.quoted.type : ctx.type]
+      if (which === 'quoted' && ctx.quoted.type === 'documentMessage') {
+        const given = path.extname(node?.fileName || '').toLowerCase().replace(/[^.a-z0-9]/g, '')
+        if (given) ext = given.slice(0, 8)
+      }
+      const name = `${when}-${who}-${Date.now()}${ext}`
+      const dir = path.join('saved', 'media')
+      fs.mkdirSync(dir, { recursive: true })
+      fs.writeFileSync(path.join(dir, name), buf)
+      return ctx.reply(`💾 Saved ${Math.round(buf.length / 1024)} KB to *saved/media/${name}*`)
+    },
+  },
+  {
+    name: 'tovn', aliases: ['tovoicenote'], usage: '(reply to audio)', desc: 'Resend an audio clip as a voice note', ...T,
+    run: (ctx) => audio(ctx, true),
+  },
+  {
+    name: 'toaudio', aliases: ['tomusic'], usage: '(reply to audio)', desc: 'Resend a voice note as a normal audio file', ...T,
+    run: (ctx) => audio(ctx, false),
+  },
 ]
+
+async function audio(ctx, ptt) {
+  const which = ctx.quoted?.type === 'audioMessage' ? 'quoted' : ctx.type === 'audioMessage' ? 'self' : null
+  if (!which) return ctx.reply('Reply to a voice note or an audio file.')
+  const node = which === 'quoted' ? ctx.quoted.message.audioMessage : ctx.message.audioMessage
+  const buf = await ctx.download(which)
+  return ctx.sock.sendMessage(ctx.chat, {
+    audio: buf,
+    ptt,
+    mimetype: node?.mimetype || 'audio/ogg; codecs=opus',
+  })
+}

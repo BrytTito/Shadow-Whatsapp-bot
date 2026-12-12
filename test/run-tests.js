@@ -1,12 +1,15 @@
 // Offline tests: fake WhatsApp socket, real command code. Run: node test/run-tests.js
 import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import assert from 'node:assert/strict'
 import { execSync } from 'node:child_process'
 
-process.env.DATA_FILE = '/tmp/shadow-test-db.json'
+const TMP = path.join(os.tmpdir(), 'shadow-test-data')
+process.env.DATA_FILE = path.join(TMP, 'database.json')
 process.env.OWNER_NUMBER = '233500000009'
 process.env.PREFIX = '.'
-fs.rmSync(process.env.DATA_FILE, { force: true })
+fs.rmSync(TMP, { recursive: true, force: true })
 
 const { loadPlugins, handleMessage, commandList, rememberSent } = await import('../lib/handler.js')
 const { imageToSticker, videoToSticker, stickerToImage } = await import('../lib/sticker.js')
@@ -38,6 +41,8 @@ const sock = {
   },
   async groupParticipantsUpdate(jid, list, action) { calls.push(['participants', action, list]); return list.map((j) => ({ status: '200', jid: j })) },
   async groupSettingUpdate(jid, s) { calls.push(['setting', s]) },
+  async groupToggleEphemeral(jid, seconds) { calls.push(['ephemeral', seconds]) },
+  async groupFetchAllParticipating() { return { [GROUP]: { id: GROUP, subject: 'Test Group' } } },
   async groupInviteCode() { return 'ABCDEF123' },
   async profilePictureUrl() { throw new Error('none') },
 }
@@ -188,8 +193,9 @@ await test('antidelete sends deleted message to owner', async () => {
 
 await test('paired account: separate settings, private by default, its owner can use it', async () => {
   const { openDb } = await import('../lib/db.js')
-  fs.rmSync('/tmp/shadow-paired.json', { force: true })
-  const paired = { ...sock, shadow: { id: '233500000005', isMain: false, owners: ['233500000005'], db: openDb('/tmp/shadow-paired.json') } }
+  const pairedFile = path.join(TMP, 'paired.json')
+  fs.rmSync(pairedFile, { force: true })
+  const paired = { ...sock, shadow: { id: '233500000005', isMain: false, owners: ['233500000005'], db: openDb(pairedFile) } }
   const go = async (text, opts) => { sent = []; await handleMessage(paired, msg(text, opts)); return sent.map((x) => x.content.text || '').join('\n') }
   assert.equal(await go('.ping', { from: MEMBER }), '') // strangers ignored (private)
   assert.match(await go('.ping', { from: '233500000005@s.whatsapp.net' }), /Pinging/) // its owner works
@@ -253,21 +259,204 @@ await test('antivv p/g/off toggles and ignores view-once without media', async (
   assert.match(await send('.antivv p', { from: MEMBER }), /Only the owner/)
 })
 
-// stickers with real media
-execSync('ffmpeg -loglevel error -y -f lavfi -i testsrc=size=640x360:rate=25 -t 3 -pix_fmt yuv420p /tmp/t.mp4')
-const png = await (await import('sharp')).default({ create: { width: 800, height: 400, channels: 4, background: '#663399' } }).png().toBuffer()
-await test('image → sticker with pack name', async () => {
-  const w = await imageToSticker(png, { pack: 'Shadow', author: 'Tito' })
-  assert.equal(w.slice(0, 4).toString(), 'RIFF'); assert.ok(w.includes(Buffer.from('"sticker-pack-name":"Shadow"')))
+// ---------- new command pack ----------
+await test('calc does arithmetic without eval', async () => {
+  assert.match(await send('.calc 2*(3+4)'), /= 14/)
+  assert.match(await send('.calc 10/0'), /divide by zero/)
+  assert.match(await send('.calc'), /something to calculate/)
 })
-await test('video → animated sticker under 1MB', async () => {
-  const w = await videoToSticker(fs.readFileSync('/tmp/t.mp4'), { pack: 'Shadow', author: 'Tito' })
-  assert.ok(w.length < 1024 * 1024); assert.ok(w.includes(Buffer.from('ANIM')))
+
+await test('remind parses times and stores reminders', async () => {
+  const { parseWhen, human } = await import('../lib/reminders.js')
+  assert.deepEqual(parseWhen('1h30m drink water'), { ms: 5400000, text: 'drink water' })
+  assert.equal(parseWhen('soon'), null)
+  assert.equal(human(5400000), '1h 30m')
+  assert.match(await send('.remind 2h stretch', { from: ADMIN }), /remind you in 2h/)
+  assert.match(await send('.remind soon', { from: ADMIN }), /Units/)
 })
-await test('sticker → image', async () => {
-  const img = await stickerToImage(await imageToSticker(png, { pack: 'a', author: 'b' }))
-  assert.equal(img.slice(1, 4).toString(), 'PNG')
+
+await test('ban / banlist / unban', async () => {
+  await send('.ban', { from: ADMIN, mentions: [MEMBER] })
+  assert.ok(db.group(GROUP).bans.includes('233500000003'))
+  assert.match(await send('.banlist', { from: MEMBER }), /233500000003/)
+  assert.match(await send('.unban', { from: ADMIN, mentions: [MEMBER] }), /Unbanned/)
+  assert.ok(!db.group(GROUP).bans.includes('233500000003'))
 })
+
+await test('banned members are removed when they rejoin', async () => {
+  db.group(GROUP).bans = ['233500000003']; db.save()
+  sent = []; calls = []
+  await onParticipants(sock, { id: GROUP, action: 'add', participants: [{ id: MEMBER_LID, phoneNumber: MEMBER }] })
+  assert.equal(calls[0][1], 'remove')
+  assert.deepEqual(calls[0][2], [MEMBER])
+  db.group(GROUP).bans = []; db.save()
+})
+
+await test('ephemeral sets disappearing messages', async () => {
+  await send('.ephemeral 7d', { from: ADMIN })
+  assert.deepEqual(calls.at(-1), ['ephemeral', 604800])
+  assert.match(await send('.ephemeral off', { from: ADMIN }), /turned off/)
+})
+
+await test('pin and unpin', async () => {
+  const quoted = { participant: MEMBER, stanzaId: 'P1', quotedMessage: { conversation: 'hello' } }
+  await send('.pin', { from: ADMIN, quoted })
+  assert.equal(sent[0].content.pin.id, 'P1')
+  assert.equal(sent[0].content.type, 1)
+  await send('.unpin', { from: ADMIN, quoted })
+  assert.equal(sent[0].content.type, 2)
+})
+
+await test('setrules / rules and a private copy on join', async () => {
+  assert.match(await send('.setrules Be kind | No spam', { from: ADMIN }), /Rules saved/)
+  assert.match(await send('.rules', { from: MEMBER }), /Be kind \| No spam/)
+  sent = []
+  await onParticipants(sock, { id: GROUP, action: 'add', participants: [{ id: MEMBER_LID, phoneNumber: MEMBER }] })
+  assert.ok(sent.some((s) => s.jid === MEMBER && /Rules/.test(s.content.text || '')), 'rules sent privately')
+  await send('.setrules off', { from: ADMIN })
+  assert.equal(db.group(GROUP).rules, '')
+})
+
+await test('report forwards to the admins privately', async () => {
+  sent = []
+  await send('.report please look', { from: MEMBER, quoted: { participant: ADMIN, stanzaId: 'R1', quotedMessage: { conversation: 'bad thing' } } })
+  assert.ok(sent.some((s) => s.jid === ADMIN && /Report/.test(s.content.text || '')))
+  assert.ok(sent.some((s) => s.jid === OWNER))
+  assert.match(sent.at(-1).content.text, /sent to 2 admins/)
+})
+
+await test('antiflood warns a fast sender', async () => {
+  const FLOODER = '233500000007@s.whatsapp.net'
+  await send('.antiflood 3 10', { from: ADMIN })
+  for (let i = 0; i < 3; i++) await send('spam ' + i, { from: FLOODER })
+  assert.match(await send('spam 3', { from: FLOODER }), /warned \(1\/3\)/)
+  await send('.antiflood off', { from: ADMIN })
+  assert.equal(db.group(GROUP).antiflood.on, false)
+})
+
+await test('antitag warns mass mentions', async () => {
+  await send('.antitag warn 3', { from: ADMIN })
+  await send('.resetwarn', { from: ADMIN, mentions: [MEMBER] })
+  assert.match(await send('look', { from: MEMBER, mentions: [ADMIN, OWNER, BOT] }), /warned \(1\/3\)/)
+  await send('.resetwarn', { from: ADMIN, mentions: [MEMBER] })
+  await send('.antitag off', { from: ADMIN })
+  assert.equal(db.group(GROUP).antitag, 'off')
+})
+
+await test('warnlimit changes the kick threshold', async () => {
+  await send('.warnlimit 2', { from: ADMIN })
+  await send('.resetwarn', { from: ADMIN, mentions: [MEMBER] })
+  assert.match(await send('.warn one', { from: ADMIN, mentions: [MEMBER] }), /1\/2/)
+  assert.match(await send('.warn two', { from: ADMIN, mentions: [MEMBER] }), /removed/)
+  await send('.warnlimit off', { from: ADMIN })
+})
+
+await test('notes save, read, list and delete', async () => {
+  assert.match(await send('.note address | 12 Main St', { from: ADMIN }), /Saved note/)
+  assert.match(await send('.note address', { from: MEMBER }), /12 Main St/)
+  assert.match(await send('.note', { from: MEMBER }), /address/)
+  assert.match(await send('.note del address', { from: ADMIN }), /removed/)
+  assert.match(await send('.note address', { from: MEMBER }), /No note/)
+})
+
+await test('define asks for a word', async () => {
+  assert.match(await send('.define'), /define serendipity/)
+})
+
+await test('qr sends a png image', async () => {
+  await send('.qr hello world')
+  assert.ok(Buffer.isBuffer(sent[0].content.image))
+  assert.equal(sent[0].content.image.slice(1, 4).toString(), 'PNG')
+})
+
+await test('save and tovn ask for media', async () => {
+  assert.match(await send('.save'), /Reply to a photo/)
+  assert.match(await send('.tovn'), /Reply to a voice note/)
+  assert.match(await send('.toaudio'), /Reply to a voice note/)
+})
+
+await test('stats shows counters for the owner', async () => {
+  const t = await send('.stats', { from: OWNER })
+  assert.match(t, /Messages handled:/)
+  assert.match(t, /Commands run:/)
+  assert.match(t, /Logins online:/)
+  assert.match(await send('.stats', { from: MEMBER }), /Only the owner/)
+})
+
+await test('backup sends a zip of the data folder', async () => {
+  db.flush() // make sure database.json is on disk before zipping
+  await send('.backup', { from: OWNER })
+  const doc = sent.find((s) => s.content.document)
+  assert.ok(doc, 'document sent')
+  assert.match(doc.content.fileName, /^shadow-data-.*\.zip$/)
+  const AdmZip = (await import('adm-zip')).default
+  const zip = new AdmZip(doc.content.document)
+  assert.ok(zip.getEntries().some((e) => e.entryName === 'data/database.json'))
+})
+
+await test('restore asks for a zip', async () => {
+  assert.match(await send('.restore', { from: OWNER }), /Reply to a Shadow backup/)
+})
+
+await test('broadcast is owner-only and sends to groups', async () => {
+  assert.match(await send('.broadcast hi', { from: MEMBER }), /Only the owner/)
+  const t = await send('.broadcast hi all', { from: OWNER })
+  assert.ok(sent.some((s) => s.jid === GROUP && s.content.text === 'hi all'))
+  assert.match(t, /Broadcast sent to \*1\* group/)
+})
+
+await test('transcribe and summarise ask for a message', async () => {
+  assert.match(await send('.transcribe'), /Reply to a voice note/)
+  assert.match(await send('.summarise'), /Reply to the long message/)
+})
+
+await test('persona saves per chat', async () => {
+  assert.match(await send('.persona You are a pirate', { from: ADMIN }), /Persona saved/)
+  assert.equal(db.group(GROUP).persona, 'You are a pirate')
+  assert.match(await send('.persona', { from: MEMBER }), /You are a pirate/)
+  await send('.persona off', { from: ADMIN })
+  assert.equal(db.group(GROUP).persona, '')
+})
+
+await test('trivia, answer and leaderboard', async () => {
+  const { pending } = await import('../plugins/fun.js')
+  await send('.trivia', { from: MEMBER })
+  assert.match(sent[0].content.text, /Trivia/)
+  const q = pending.get(GROUP)
+  assert.ok(q, 'question pending')
+  const right = 'ABCD'[q.answer]
+  const wrong = 'ABCD'[(q.answer + 1) % 4]
+  assert.match(await send(wrong, { from: OWNER }), /Not quite/)
+  assert.match(await send(right, { from: OWNER }), /Correct/)
+  assert.match(await send('.top', { from: MEMBER }), /Tester/)
+})
+
+await test('wouldyourather and neverhaveiever', async () => {
+  assert.match(await send('.wouldyourather'), /Would you rather/)
+  assert.match(await send('.nhie'), /Never have I ever/)
+})
+
+// stickers need FFmpeg, so only run these checks when it is installed
+const hasFfmpeg = (() => { try { execSync('ffmpeg -version', { stdio: 'ignore' }); return true } catch { return false } })()
+if (hasFfmpeg) {
+  const video = path.join(os.tmpdir(), 'shadow-test.mp4')
+  execSync(`ffmpeg -loglevel error -y -f lavfi -i testsrc=size=640x360:rate=25 -t 3 -pix_fmt yuv420p "${video}"`)
+  const png = await (await import('sharp')).default({ create: { width: 800, height: 400, channels: 4, background: '#663399' } }).png().toBuffer()
+  await test('image → sticker with pack name', async () => {
+    const w = await imageToSticker(png, { pack: 'Shadow', author: 'Tito' })
+    assert.equal(w.slice(0, 4).toString(), 'RIFF'); assert.ok(w.includes(Buffer.from('"sticker-pack-name":"Shadow"')))
+  })
+  await test('video → animated sticker under 1MB', async () => {
+    const w = await videoToSticker(fs.readFileSync(video), { pack: 'Shadow', author: 'Tito' })
+    assert.ok(w.length < 1024 * 1024); assert.ok(w.includes(Buffer.from('ANIM')))
+  })
+  await test('sticker → image', async () => {
+    const img = await stickerToImage(await imageToSticker(png, { pack: 'a', author: 'b' }))
+    assert.equal(img.slice(1, 4).toString(), 'PNG')
+  })
+} else {
+  console.log('… skipping 3 sticker checks (FFmpeg is not installed)')
+}
 
 console.log(`\nAll ${passed} tests passed. ${commandList.length} commands.`)
 await new Promise((r) => setTimeout(r, 700)) // let the db save
