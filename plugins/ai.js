@@ -33,6 +33,40 @@ async function ask(chat, prompt, { image, persona } = {}) {
   return answer
 }
 
+// ---------- auto-reply ----------
+// Replies only where the owner switched it on, and never to commands. A short cooldown
+// and a "busy" flag keep a lively group from burning the AI quota with parallel calls.
+const lastReply = new Map() // chat -> last reply time
+const busy = new Set()
+const COOLDOWN = 5_000
+const MAX_INPUT = 1500
+const LINK = /(https?:\/\/|www\.|chat\.whatsapp\.com)/i
+
+export async function watch(ctx) {
+  if (ctx.fromMe || ctx.isCmd) return false
+  const settings = ctx.db.settings()
+  if (settings.autoreply === false) return false // global kill switch
+  const g = ctx.db.group(ctx.chat)
+  const enabled = g.autoReply || (!ctx.isGroup && settings.autoreplyDms)
+  if (!enabled) return false
+  if (!config.GEMINI_API_KEY) return false
+  if (busy.has(ctx.chat)) return false
+  const body = String(ctx.body || '').trim()
+  if (!body) return false
+  if (g.filters?.[body.toLowerCase()]) return false // a fixed filter reply wins
+  if (g.antilink && g.antilink !== 'off' && LINK.test(body)) return false // leave links to antilink
+  if (Date.now() - (lastReply.get(ctx.chat) || 0) < COOLDOWN) return false
+
+  lastReply.set(ctx.chat, Date.now())
+  busy.add(ctx.chat)
+  const prompt = (ctx.isGroup ? `[${ctx.pushName || 'User'}]: ` : '') + body.slice(0, MAX_INPUT)
+  ask(ctx.chat, prompt, { persona: g.persona })
+    .then((answer) => ctx.reply(answer))
+    .catch((e) => console.error('auto-reply failed:', e.message))
+    .finally(() => busy.delete(ctx.chat))
+  return false // still let antidelete, filters and AFK see the message
+}
+
 // the audio/image node being replied to (or sent)
 const mediaOf = (ctx, type) => {
   const which = ctx.quoted?.type === type ? 'quoted' : ctx.type === type ? 'self' : null
@@ -106,6 +140,47 @@ export const commands = [
       }], { system: ctx.db.group(ctx.chat).persona || undefined })
       await ctx.reply(`📝 *Summary*\n${out}`)
       return ctx.react('✅')
+    },
+  },
+  {
+    name: 'autoreply', aliases: ['assistant', 'autochat'], usage: 'on|off | all on|off | dms on|off',
+    category: 'ai', owner: true, desc: 'Owner-only: let the AI answer normal messages here',
+    run(ctx) {
+      const p = config.PREFIX
+      const g = ctx.db.group(ctx.chat)
+      const s = ctx.db.settings()
+      const [a, b] = ctx.args.map((x) => x.toLowerCase())
+
+      if (a === 'all') {
+        if (!['on', 'off'].includes(b)) return ctx.reply(`Use ${p}autoreply all on / ${p}autoreply all off.`)
+        s.autoreply = b === 'on'; ctx.db.save()
+        return ctx.reply(b === 'on'
+          ? '✅ AI auto-reply *resumed* in every chat that has it on.'
+          : '✅ AI auto-reply *suspended* in every chat.')
+      }
+      if (a === 'dm' || a === 'dms') {
+        if (!['on', 'off'].includes(b)) return ctx.reply(`Use ${p}autoreply dms on / ${p}autoreply dms off.`)
+        s.autoreplyDms = b === 'on'; ctx.db.save()
+        return ctx.reply(b === 'on'
+          ? '✅ AI will now answer any private chat, even ones you never enabled.'
+          : '✅ AI only answers chats you turn it on in.')
+      }
+      if (['on', 'off'].includes(a)) {
+        g.autoReply = a === 'on'; ctx.db.save()
+        return ctx.reply(a === 'on'
+          ? '✅ AI auto-reply is *on* in this chat. It answers normal messages, not commands.'
+          : '✅ AI auto-reply is *off* in this chat.')
+      }
+      return ctx.reply([
+        '🤖 *AI auto-reply*',
+        `Here: *${g.autoReply ? 'on' : 'off'}*`,
+        `All chats: *${s.autoreply === false ? 'off' : 'on'}*`,
+        `Any private chat: *${s.autoreplyDms ? 'on' : 'off'}*`,
+        '',
+        `${p}autoreply on|off — this chat`,
+        `${p}autoreply all on|off — everywhere`,
+        `${p}autoreply dms on|off — every private chat`,
+      ].join('\n'))
     },
   },
 ]

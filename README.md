@@ -3,7 +3,7 @@
 Your own WhatsApp bot, built from scratch on the open-source [Baileys](https://github.com/WhiskeySockets/Baileys) library.
 Every line is readable, and it only talks to WhatsApp (plus Google Gemini if you turn on AI). No outside session sites.
 
-## Commands (87)
+## Commands (88)
 
 | Category | Commands |
 |---|---|
@@ -15,7 +15,7 @@ Every line is readable, and it only talks to WhatsApp (plus Google Gemini if you
 | Protection | antilink (off/delete/warn/kick), antiflood, antitag, warn, resetwarn, warnlimit, warns, welcome, goodbye, setwelcome, setgoodbye |
 | Media | sticker (image/GIF/video, `crop`, `pack | author`), take, toimg, vv, antivv (p/g/off — revealed media is also saved in `saved/viewonce/`) |
 | Tools | afk, filter, stop, del, poll, jid, remind, note, calc, define, qr, save, tovn, toaudio |
-| AI | ai (also reads photos), aireset, transcribe, persona, summarise |
+| AI | ai (also reads photos), aireset, transcribe, persona, summarise, autoreply |
 | Fun | fancy, flip, dice, 8ball, truth, dare, trivia, top, wouldyourather, neverhaveiever |
 
 Type `.menu` in WhatsApp for the full list, `.help kick` for one command.
@@ -67,7 +67,7 @@ Restart and `.hello` works. Options: `group: true`, `admin: true`, `botAdmin: tr
 
 ## Tests
 
-`npm test` runs 61 offline checks with a fake WhatsApp connection (no phone needed).
+`npm test` runs 63 offline checks with a fake WhatsApp connection (no phone needed).
 Three extra sticker checks run automatically when FFmpeg is installed.
 
 ## View-once (`.vv` and `antivv`)
@@ -113,6 +113,20 @@ back with `DEVICE=web` — everything except view-once still works.
   Shadow restarts itself, so run it with `start-shadow.bat` for the restart to happen.
 - `.broadcast message` (or reply to a photo/video) sends to every group Shadow is in. It only
   works from the number in `OWNER_NUMBER`, and it pauses between groups.
+
+## AI auto-reply
+
+Only the owner can switch this on. It answers normal messages (never commands) and keeps a
+short memory of each chat.
+
+- `.autoreply on` — reply with AI in **this chat** (group or private).
+- `.autoreply off` — stop replying here.
+- `.autoreply dms on` — answer **every** private chat, even ones you never enabled.
+- `.autoreply all off` — global kill switch; `.autoreply all on` resumes.
+- `.autoreply` — show the current state.
+
+Safety limits: one reply per chat every 5 seconds, no parallel calls in the same chat, links are
+left to `antilink`, and fixed filters win. It needs `GEMINI_API_KEY`; without a key it stays quiet.
 
 ## Safety
 

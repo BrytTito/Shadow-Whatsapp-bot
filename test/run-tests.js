@@ -418,6 +418,35 @@ await test('persona saves per chat', async () => {
   assert.equal(db.group(GROUP).persona, '')
 })
 
+await test('autoreply is owner-only and remembers the chat', async () => {
+  const config = (await import('../config.js')).default
+  const savedKey = config.GEMINI_API_KEY
+  config.GEMINI_API_KEY = '' // tests must never call the AI service
+  try {
+    assert.match(await send('.autoreply on', { from: MEMBER }), /Only the owner/)
+    assert.match(await send('.autoreply on', { from: OWNER }), /is \*on\* in this chat/)
+    assert.equal(db.group(GROUP).autoReply, true)
+    assert.match(await send('.autoreply', { from: OWNER }), /All chats: \*on\*/)
+    // without a Gemini key the watcher stays quiet instead of crashing
+    assert.equal(await send('hello everyone', { from: MEMBER }), '')
+    await send('.autoreply off', { from: OWNER })
+    assert.equal(db.group(GROUP).autoReply, false)
+  } finally {
+    config.GEMINI_API_KEY = savedKey
+  }
+})
+
+await test('autoreply master switch and private-chat mode', async () => {
+  assert.match(await send('.autoreply all off', { from: OWNER }), /suspended/)
+  assert.equal(db.settings().autoreply, false)
+  await send('.autoreply all on', { from: OWNER })
+  assert.equal(db.settings().autoreply, true)
+  assert.match(await send('.autoreply dms on', { from: OWNER }), /any private chat/)
+  assert.equal(db.settings().autoreplyDms, true)
+  await send('.autoreply dms off', { from: OWNER })
+  assert.equal(db.settings().autoreplyDms, false)
+})
+
 await test('trivia, answer and leaderboard', async () => {
   const { pending } = await import('../plugins/fun.js')
   await send('.trivia', { from: MEMBER })
