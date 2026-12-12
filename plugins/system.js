@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process'
 import AdmZip from 'adm-zip'
 import config from '../config.js'
 import { flushAll } from '../lib/db.js'
-import { restartSession } from '../lib/sessions.js'
+import { restartSession, restartAll } from '../lib/sessions.js'
 
 const REPO = process.env.UPDATE_REPO || 'BrytTito/Shadow-Whatsapp-bot'
 const BRANCH = process.env.UPDATE_BRANCH || 'main'
@@ -78,11 +78,18 @@ export const commands = [
     },
   },
   {
-    name: 'reboot', aliases: ['restart'], short: 'Restart just your number', desc: 'Reconnect only the number you send this from — the other linked numbers keep running, no new code. Use .update now to reload code for the whole bot.', ...SYS,
+    name: 'reboot', aliases: ['restart'], short: 'Restart your number (owner: all numbers)', desc: 'Reconnect your own number. Run from the main owner number it reconnects every linked number; from any other number it reconnects only that one. No new code — use .update now for that.', ...SYS,
     async run(ctx) {
-      await ctx.reply('🔄 Reconnecting this number… back in a few seconds.')
+      // the main bot owner reboots every socket; any other number reboots only its own
+      const isMainOwner = (ctx.senderNumber && config.OWNER_NUMBER.includes(ctx.senderNumber)) || (ctx.fromMe && ctx.shadow.isMain)
       try {
-        await restartSession(ctx.shadow.id)
+        if (isMainOwner) {
+          await ctx.reply('🔄 Reconnecting *all* linked numbers… back in a few seconds.')
+          await restartAll()
+        } else {
+          await ctx.reply('🔄 Reconnecting this number… back in a few seconds.')
+          await restartSession(ctx.shadow.id)
+        }
       } catch (e) {
         await ctx.reply('❌ Could not reconnect: ' + e.message).catch(() => {})
       }
