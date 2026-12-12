@@ -268,9 +268,12 @@ export const commands = [
       }
 
       if (['on', 'off'].includes(a)) {
-        if (!allowed) return ctx.reply(NO_ACCESS)
-        if (!ctx.isOwner && ctx.isGroup && !(await ctx.isAdmin())) {
-          return ctx.reply('🛡️ Only group admins can switch AI auto-reply on or off in this group.')
+        // in a group only the bot owner decides whether Tito chats there; in a private
+        // chat the owner or an .allowai-approved number can switch it on.
+        if (ctx.isGroup) {
+          if (!ctx.isOwner) return ctx.reply('🔒 Only the bot owner can switch AI chatting on or off in a group.')
+        } else if (!allowed) {
+          return ctx.reply(NO_ACCESS)
         }
         g.autoReply = a === 'on'; ctx.db.save()
         return ctx.reply(a === 'on'
