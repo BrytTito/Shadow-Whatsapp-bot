@@ -109,14 +109,14 @@ export const commands = [
     },
   },
   {
-    name: 'antivv', usage: 'p|g|off', short: 'Auto-reveal + save view-once', desc: 'Auto-reveal view-once: p = saved + sent to you privately as normal media, g = re-posted in the same chat', ...M, owner: true,
+    name: 'autovv', aliases: ['antivv'], usage: 'p|g|off', short: 'Auto-save view-once (no reply needed)', desc: 'Auto-save & reveal view-once without replying .vv: p = saved + sent to you privately, g = re-posted in the same chat, off = off', ...M, owner: true,
     run(ctx) {
       const v = ctx.args[0]?.toLowerCase()
       if (!['p', 'g', 'off'].includes(v)) {
-        return ctx.reply(`Anti view-once is *${ctx.db.settings().antivv || 'off'}*.\n${config.PREFIX}antivv p – send every view-once to you privately\n${config.PREFIX}antivv g – re-post it in the same chat\n${config.PREFIX}antivv off – turn it off`)
+        return ctx.reply(`Auto view-once is *${ctx.db.settings().antivv || 'off'}*.\n${config.PREFIX}autovv p – auto-save every view-once + send it to you privately\n${config.PREFIX}autovv g – auto-save + re-post it in the same chat\n${config.PREFIX}autovv off – turn it off`)
       }
       ctx.db.settings().antivv = v; ctx.db.save()
-      return ctx.reply(v === 'off' ? '✅ Anti view-once turned off.' : `✅ Anti view-once on: view-once messages will be ${v === 'p' ? 'downloaded, saved to this computer and sent to you privately as a normal photo/video' : 're-posted in the same chat'}.\nWorks only where WhatsApp gives this linked device the media.`)
+      return ctx.reply(v === 'off' ? '✅ Auto view-once turned off.' : `✅ Auto view-once on: view-once messages will be ${v === 'p' ? 'downloaded, saved and sent to you privately as a normal photo/video' : 're-posted in the same chat'} automatically — no need to reply ${config.PREFIX}vv.\nWorks only where WhatsApp gives this linked device the media.`)
     },
   },
   {
