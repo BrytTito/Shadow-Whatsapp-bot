@@ -193,4 +193,39 @@ export const commands = [
       ].join('\n'))
     },
   },
+  {
+    name: 'tito', usage: '[message | on | off]', category: 'ai', desc: 'Talk to Tito yourself in a private chat',
+    async run(ctx) {
+      if (ctx.isGroup) {
+        return ctx.reply(`👥 In groups an approved admin can use ${config.PREFIX}autoreply. In a private chat, use ${config.PREFIX}tito.`)
+      }
+      const g = ctx.db.group(ctx.chat)
+      const s = ctx.db.settings()
+      const a = ctx.args[0]?.toLowerCase()
+
+      if (a === 'off') {
+        g.autoReply = false; ctx.db.save()
+        return ctx.reply(`👋 *${config.AI_NAME}* will stop answering in this chat. Send ${config.PREFIX}tito to start again.`)
+      }
+      if (!ctx.args.length || a === 'on') {
+        if (s.autoreply === false) {
+          return ctx.reply(`⏸️ The owner has paused AI auto-reply everywhere. Ask them to send ${config.PREFIX}autoreply all on.`)
+        }
+        if (!config.GEMINI_API_KEY) {
+          return ctx.reply('⚠️ AI is not set up yet. Ask the owner to add GEMINI_API_KEY.')
+        }
+        g.autoReply = true; ctx.db.save()
+        return ctx.reply(`🤖 You can talk to *${config.AI_NAME}* here now. Send a normal message and Tito will answer. Send ${config.PREFIX}tito off to stop.`)
+      }
+
+      // a direct question: .tito what is the capital of Ghana?
+      if (!config.GEMINI_API_KEY) {
+        return ctx.reply('⚠️ AI is not set up yet. Ask the owner to add GEMINI_API_KEY.')
+      }
+      await ctx.react('🤔')
+      const answer = await ask(ctx.chat, ctx.text, { persona: g.persona })
+      await ctx.reply(answer)
+      return ctx.react('✅')
+    },
+  },
 ]

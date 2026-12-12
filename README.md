@@ -3,7 +3,7 @@
 Your own WhatsApp bot, built from scratch on the open-source [Baileys](https://github.com/WhiskeySockets/Baileys) library.
 Every line is readable, and it only talks to WhatsApp (plus Google Gemini if you turn on AI). No outside session sites.
 
-## Commands (89)
+## Commands (90)
 
 | Category | Commands |
 |---|---|
@@ -15,7 +15,7 @@ Every line is readable, and it only talks to WhatsApp (plus Google Gemini if you
 | Protection | antilink (off/delete/warn/kick), antiflood, antitag, warn, resetwarn, warnlimit, warns, welcome, goodbye, setwelcome, setgoodbye |
 | Media | sticker (image/GIF/video, `crop`, `pack | author`), take, toimg, vv, antivv (p/g/off — revealed media is also saved in `saved/viewonce/`) |
 | Tools | afk, filter, stop, del, poll, jid, remind, note, calc, define, qr, save, tovn, toaudio |
-| AI | ai (also reads photos), aireset, transcribe, persona, summarise, autoreply |
+| AI | ai (also reads photos), aireset, transcribe, persona, summarise, autoreply, tito |
 | Fun | fancy, flip, dice, 8ball, truth, dare, trivia, top, wouldyourather, neverhaveiever |
 
 Type `.menu` in WhatsApp for the full list, `.help kick` for one command.
@@ -67,7 +67,7 @@ Restart and `.hello` works. Options: `group: true`, `admin: true`, `botAdmin: tr
 
 ## Tests
 
-`npm test` runs 65 offline checks with a fake WhatsApp connection (no phone needed).
+`npm test` runs 66 offline checks with a fake WhatsApp connection (no phone needed).
 Three extra sticker checks run automatically when FFmpeg is installed.
 
 ## View-once (`.vv` and `antivv`)
@@ -117,9 +117,12 @@ back with `DEVICE=web` — everything except view-once still works.
 ## AI auto-reply (Tito)
 
 Tito answers normal messages (never commands) in chats where auto-reply is on, and keeps a
-short memory of each chat. Only the owner can switch it on; anyone else needs approval first.
+short memory of each chat. In a **private chat** you can start talking to Tito yourself with
+`.tito`. In **groups**, only the owner can switch it on; anyone else needs approval first.
 
-- `.allowai 233XXXXXXXXX` — owner approves someone (tagging or replying also works).
+- `.tito` — private chat only: start talking to Tito here. `.tito off` stops it, and
+  `.tito <question>` asks one question without switching auto-reply on.
+- `.allowai 233XXXXXXXXX` — owner approves someone for group use (tagging or replying also works).
 - `.allowai del 233XXXXXXXXX` — remove their access. `.allowai` lists everyone approved.
 - `.autoreply on` / `.autoreply off` — reply with Tito in **this chat** (group or private).
   The owner can always do this. An approved person can do it in their own private chat, and in
@@ -128,7 +131,7 @@ short memory of each chat. Only the owner can switch it on; anyone else needs ap
 - `.autoreply all off` — owner only: global kill switch; `.autoreply all on` resumes.
 - `.autoreply` — show the current state.
 
-Anyone who tries to switch it on without approval is told:
+Anyone who tries to switch group auto-reply on without approval is told:
 `🔒 Sorry, ask Goddess Amanda for permission or contact boss Tito.`
 The names come from `AI_GATEKEEPER` and `AI_NAME` in `config.env`.
 

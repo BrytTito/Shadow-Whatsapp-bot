@@ -486,6 +486,34 @@ await test('approved users can toggle, others cannot', async () => {
   assert.equal(db.group(GROUP).autoReply, false)
 })
 
+await test('tito starts and stops a private chat', async () => {
+  const config = (await import('../config.js')).default
+  const savedKey = config.GEMINI_API_KEY
+  config.GEMINI_API_KEY = '' // tests must never call the AI service
+  try {
+    // the command is for private chats only
+    assert.match(await send('.tito', { from: MEMBER }), /approved admin/)
+    // it needs a Gemini key before it can switch on
+    assert.match(await send('.tito what is up', { from: MEMBER, group: false }), /not set up/)
+    assert.match(await send('.tito', { from: MEMBER, group: false }), /not set up/)
+    assert.equal(db.group(MEMBER).autoReply, false)
+
+    config.GEMINI_API_KEY = 'test-key'
+    // the owner can still pause everyone
+    await send('.autoreply all off', { from: OWNER })
+    assert.match(await send('.tito', { from: MEMBER, group: false }), /paused/)
+    await send('.autoreply all on', { from: OWNER })
+
+    // the user can start and stop it himself in his own private chat
+    assert.match(await send('.tito', { from: MEMBER, group: false }), /can talk to \*Tito\*/)
+    assert.equal(db.group(MEMBER).autoReply, true)
+    assert.match(await send('.tito off', { from: MEMBER, group: false }), /will stop answering/)
+    assert.equal(db.group(MEMBER).autoReply, false)
+  } finally {
+    config.GEMINI_API_KEY = savedKey
+  }
+})
+
 await test('trivia, answer and leaderboard', async () => {
   const { pending } = await import('../plugins/fun.js')
   await send('.trivia', { from: MEMBER })
