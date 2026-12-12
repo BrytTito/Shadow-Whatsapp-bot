@@ -247,7 +247,7 @@ await test('view-once copies merge without losing the downloadable one', async (
 await test('online menu: header plus full command list', async () => {
   const { buildMenu } = await import('../plugins/general.js')
   const t = buildMenu({ name: 'Owner', mode: 'private', header: '🟢 back online' })
-  assert.match(t, /^🟢 back online\n\n╭═══ \*SHADOW\*/); assert.match(t, /MULTI-USER/); assert.match(t, /Mode: private/)
+  assert.match(t, /^🟢 back online\n\n╭━━━〔 🥷 \*SHADOW\*/); assert.match(t, /MULTI-USER/); assert.match(t, /Mode: private/)
 })
 
 await test('antivv p/g/off toggles and ignores view-once without media', async () => {

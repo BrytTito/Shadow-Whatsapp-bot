@@ -26,9 +26,22 @@ export async function sendMenu(sock, jid, text, opts = {}) {
 }
 
 // a few words about a command for the menu
-const short = (c) => {
-  const d = (c.short || c.desc || '').split(/ \(|\. |: | — /)[0]
-  return d.length > 48 ? d.slice(0, 46).trimEnd() + '…' : d
+// an icon per command category, shown on the menu
+const CAT_ICON = {
+  general: '🌟', owner: '👑', system: '⚙️', 'multi-user': '📱',
+  group: '👥', protection: '🛡️', media: '🎞️', tools: '🧰', ai: '🤖', fun: '🎮',
+}
+
+// pack command names into rows that stay narrow enough to read on a phone
+function columns(names, width = 30) {
+  const lines = []
+  let row = ''
+  for (const n of names) {
+    const next = row ? `${row}  ${n}` : n
+    if (row && next.length > width) { lines.push(row); row = n } else row = next
+  }
+  if (row) lines.push(row)
+  return lines
 }
 
 // the menu text, also sent automatically when Shadow is linked or comes back online
@@ -38,16 +51,29 @@ export function buildMenu({ name = 'User', mode = config.MODE, header = '' } = {
   const cats = {}
   for (const c of commandList) if (!c.hidden) (cats[c.category] ||= []).push(c)
   const sorted = Object.entries(cats).sort(([a], [b]) => (ORDER.indexOf(a) + 1 || 99) - (ORDER.indexOf(b) + 1 || 99))
-  const now = new Date().toLocaleString('en-GB', { timeZone: config.TIMEZONE })
+  const now = new Date().toLocaleString('en-GB', { timeZone: config.TIMEZONE, hour12: false })
+  const total = commandList.filter((c) => !c.hidden).length
+  const B = config.BOT_NAME.toUpperCase()
+
   let t = header ? header + '\n\n' : ''
-  t += `╭═══ *${config.BOT_NAME.toUpperCase()}* ═══⊷\n`
-  t += `┃ 👤 User: ${name}\n┃ 🔣 Prefix: ${p}\n┃ ⏱️ Uptime: ${uptime()}\n┃ 🕒 ${now}\n┃ 📦 Commands: ${commandList.filter((c) => !c.hidden).length}\n`
-  t += `┃ 🌐 Mode: ${mode}\n╰═══════════════⊷\n`
+  t += `╭━━━〔 🥷 *${B}* 〕━━━━⊷\n`
+  t += `┃❍ 👋 Hey *${name}*\n`
+  t += `┃❍ 👑 Owner: ${config.OWNER_NAME}\n`
+  t += `┃❍ 🔣 Prefix:  [ ${p} ]\n`
+  t += `┃❍ 🌐 Mode: ${mode}\n`
+  t += `┃❍ ⏱️ Uptime: ${uptime()}\n`
+  t += `┃❍ 🕒 ${now}\n`
+  t += `┃❍ 📦 ${total} commands\n`
+  t += `╰━━━━━━━━━━━━━⊷\n`
+  t += `\n       _${config.BOT_NAME}, always in the shadows_\n`
   for (const [cat, list] of sorted) {
-    t += `\n╭─❏ *${cat.toUpperCase()}*\n`
-    for (const c of list) t += `│ ${p}${c.name}${c.usage ? ' ' + c.usage : ''}\n│   _${short(c)}_\n`
-    t += '╰─────────────\n'
+    const icon = CAT_ICON[cat] || '✦'
+    const names = list.map((c) => `${p}${c.name}`)
+    t += `\n╭──❒ ${icon} *${cat.toUpperCase()}* _(${list.length})_\n`
+    for (const line of columns(names)) t += `┃ ${line}\n`
+    t += `╰━━━━━━━━━━━⊷\n`
   }
+  t += `\n› _Type ${p}help <command> for details._`
   return t
 }
 
@@ -56,13 +82,12 @@ export const commands = [
     name: 'menu', aliases: ['help', 'list'], category: 'general', desc: 'Show all commands',
     async run(ctx) {
       const p = config.PREFIX
-      let t = buildMenu({ name: ctx.pushName, mode: ctx.mode })
-      t += `\nType ${p}help <command> for details.`
       if (ctx.args[0]) {
         const c = commandList.find((c) => !c.hidden && (c.name === ctx.args[0] || c.aliases?.includes(ctx.args[0])))
         if (!c) return ctx.reply('No command called ' + ctx.args[0])
         return ctx.reply(`*${p}${c.name}* ${c.usage || ''}\n${c.desc}${c.aliases?.length ? `\nAlso: ${c.aliases.map((a) => p + a).join(', ')}` : ''}`)
       }
+      const t = buildMenu({ name: ctx.pushName, mode: ctx.mode })
       return sendMenu(ctx.sock, ctx.chat, t, { quoted: ctx.msg })
     },
   },
