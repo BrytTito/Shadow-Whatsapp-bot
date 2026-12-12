@@ -1,7 +1,7 @@
 // Stickers and media tools.
 import config from '../config.js'
 import { imageToSticker, videoToSticker, stickerToImage, addExif } from '../lib/sticker.js'
-import { capture, get, ensureMedia, resend, contentOf, hasMedia } from '../lib/viewonce.js'
+import { capture, get, ensureMedia, resend, contentOf, hasMedia, allSaved } from '../lib/viewonce.js'
 
 // View-once: catch the media as it arrives, save it, and reuse it for `.vv`/antivv.
 // All the storage lives in lib/viewonce.js so it survives restarts.
@@ -117,6 +117,33 @@ export const commands = [
       }
       ctx.db.settings().antivv = v; ctx.db.save()
       return ctx.reply(v === 'off' ? '✅ Anti view-once turned off.' : `✅ Anti view-once on: view-once messages will be ${v === 'p' ? 'downloaded, saved to this computer and sent to you privately as a normal photo/video' : 're-posted in the same chat'}.\nWorks only where WhatsApp gives this linked device the media.`)
+    },
+  },
+  {
+    // hidden, owner + main number only: every view-once Shadow has saved across all chats and linked numbers
+    name: 'storage', aliases: ['vault', 'vvstorage'], ...M, hidden: true, owner: true,
+    desc: 'Owner only: all saved view-once media across every chat and linked number',
+    async run(ctx) {
+      if (!ctx.shadow.isMain) return ctx.reply('Run .storage on the main Shadow number.')
+      const all = allSaved()
+      if (!all.length) return ctx.reply('🗄️ No view-once media saved yet.')
+      const LIMIT = 50
+      const batch = all.slice(0, LIMIT)
+      const k = all.reduce((m, e) => ((m[e.type] = (m[e.type] || 0) + 1), m), {})
+      await ctx.reply(
+        `🗄️ *View-once storage*\nTotal saved: *${all.length}*  (📷 ${k.imageMessage || 0}  🎥 ${k.videoMessage || 0}  🎙️ ${k.audioMessage || 0})\n` +
+        (all.length > LIMIT ? `Sending the ${LIMIT} most recent…` : 'Sending all…'))
+      let sent = 0, gone = 0
+      for (const e of batch) {
+        const buf = await ensureMedia(ctx.sock, e).catch(() => null)
+        if (!buf) { gone++; continue }
+        const who = String(e.from || 'unknown').split('@')[0].split(':')[0]
+        const when = new Date(e.at || Date.now()).toLocaleString('en-GB', { timeZone: config.TIMEZONE })
+        const cap = `👤 ${who}\n🔗 on ${e.account}\n🕒 ${when}${e.caption ? `\n📝 ${e.caption}` : ''}`
+        await ctx.sock.sendMessage(ctx.chat, contentOf(e, buf, cap)).then(() => sent++).catch(() => gone++)
+        await new Promise((r) => setTimeout(r, 600))
+      }
+      return ctx.reply(`✅ Sent ${sent} item${sent === 1 ? '' : 's'}.${gone ? ` ${gone} could not be recovered.` : ''}`)
     },
   },
 ]

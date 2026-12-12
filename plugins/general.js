@@ -36,12 +36,12 @@ export function buildMenu({ name = 'User', mode = config.MODE, header = '' } = {
   const p = config.PREFIX
   const ORDER = ['general', 'owner', 'system', 'multi-user', 'group', 'protection', 'media', 'tools', 'ai', 'fun']
   const cats = {}
-  for (const c of commandList) (cats[c.category] ||= []).push(c)
+  for (const c of commandList) if (!c.hidden) (cats[c.category] ||= []).push(c)
   const sorted = Object.entries(cats).sort(([a], [b]) => (ORDER.indexOf(a) + 1 || 99) - (ORDER.indexOf(b) + 1 || 99))
   const now = new Date().toLocaleString('en-GB', { timeZone: config.TIMEZONE })
   let t = header ? header + '\n\n' : ''
   t += `╭═══ *${config.BOT_NAME.toUpperCase()}* ═══⊷\n`
-  t += `┃ 👤 User: ${name}\n┃ 🔣 Prefix: ${p}\n┃ ⏱️ Uptime: ${uptime()}\n┃ 🕒 ${now}\n┃ 📦 Commands: ${commandList.length}\n`
+  t += `┃ 👤 User: ${name}\n┃ 🔣 Prefix: ${p}\n┃ ⏱️ Uptime: ${uptime()}\n┃ 🕒 ${now}\n┃ 📦 Commands: ${commandList.filter((c) => !c.hidden).length}\n`
   t += `┃ 🌐 Mode: ${mode}\n╰═══════════════⊷\n`
   for (const [cat, list] of sorted) {
     t += `\n╭─❏ *${cat.toUpperCase()}*\n`
@@ -59,7 +59,7 @@ export const commands = [
       let t = buildMenu({ name: ctx.pushName, mode: ctx.mode })
       t += `\nType ${p}help <command> for details.`
       if (ctx.args[0]) {
-        const c = commandList.find((c) => c.name === ctx.args[0] || c.aliases?.includes(ctx.args[0]))
+        const c = commandList.find((c) => !c.hidden && (c.name === ctx.args[0] || c.aliases?.includes(ctx.args[0])))
         if (!c) return ctx.reply('No command called ' + ctx.args[0])
         return ctx.reply(`*${p}${c.name}* ${c.usage || ''}\n${c.desc}${c.aliases?.length ? `\nAlso: ${c.aliases.map((a) => p + a).join(', ')}` : ''}`)
       }
