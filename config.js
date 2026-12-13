@@ -29,8 +29,10 @@ export default {
   AI_GATEKEEPER: process.env.AI_GATEKEEPER || 'Goddess Amanda',
   // how long auto-reply waits before answering, so it feels human and not instant (seconds)
   AUTOREPLY_DELAY: Number(process.env.AUTOREPLY_DELAY) || 15,
-  // model used by .imagine (image generation); change it if your key uses another one
-  AI_IMAGE_MODEL: process.env.AI_IMAGE_MODEL || 'gemini-3.1-flash-image',
+  // model used by .imagine (image generation); change it if your key uses another one.
+  // gemini-3-pro-image = Nano Banana Pro (best quality). If your free key rejects it,
+  // set AI_IMAGE_MODEL=gemini-3.1-flash-image (Nano Banana 2, free-tier friendly).
+  AI_IMAGE_MODEL: process.env.AI_IMAGE_MODEL || 'gemini-3-pro-image',
   TIMEZONE: process.env.TZ || 'Africa/Accra',
   // web port so free hosts see the bot as "running" (and for uptime pings)
   PORT: Number(process.env.PORT || 0),
