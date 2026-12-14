@@ -44,4 +44,15 @@ export default {
   // linked devices; an Android-style companion still receives it (experimental).
   // Changing this needs a fresh link: delete session/ and link again.
   DEVICE: (process.env.DEVICE || 'web').toLowerCase(),
+  // disk cache: saved view-once media is deleted automatically once it is older than
+  // CACHE_MAX_AGE_DAYS or the folder grows past CACHE_MAX_MB. When the drive is at least
+  // CACHE_CLEAN_AT_PERCENT full (or free space drops below CACHE_MIN_FREE_MB) Shadow
+  // deletes its saved media, dead session folders and old log lines until there is room.
+  // CACHE_MAX_MB=0 turns off the size limit (age still applies).
+  CACHE_MAX_MB: Number(process.env.CACHE_MAX_MB || 200),
+  CACHE_MAX_AGE_DAYS: Number(process.env.CACHE_MAX_AGE_DAYS || 30),
+  CACHE_CLEAN_AT_PERCENT: Number(process.env.CACHE_CLEAN_AT_PERCENT || 99),
+  CACHE_MIN_FREE_MB: Number(process.env.CACHE_MIN_FREE_MB || 300),
+  // kept log file size; older lines are trimmed when Shadow starts
+  LOG_MAX_MB: Number(process.env.LOG_MAX_MB || 5),
 }

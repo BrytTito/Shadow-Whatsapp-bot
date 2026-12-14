@@ -22,13 +22,18 @@ export const commands = [
       }
       if (number === ctx.sock.user?.id?.split(':')[0]) return ctx.reply('That is this bot\'s own number.')
       await ctx.reply(`⏳ Getting a pairing code for ${number}…`)
-      await pairNumber(number, {
-        onCode: (code) => ctx.reply(
-          `🔑 Pairing code for *${number}*:\n\n*${code}*\n\nOn that phone: WhatsApp › Linked devices › Link a device › *Link with phone number instead*, then type the code. It expires in about a minute.\n\n⚠️ Only pair numbers whose owners agree: Shadow will be able to read and send messages on that account.`,
-        ),
-        onLinked: (n) => ctx.reply(`✅ ${n} is linked! Shadow now runs on that number too, in private mode, so only its owner can use it. They can send ${config.PREFIX}menu from their own WhatsApp.`),
-        onFail: (reason) => ctx.reply(`❌ Pairing ${number} failed: ${reason}\nSend ${config.PREFIX}pair ${number} to try again.`),
-      })
+      try {
+        await pairNumber(number, {
+          onCode: (code) => ctx.reply(
+            `🔑 Pairing code for *${number}*:\n\n*${code}*\n\nOn that phone: WhatsApp › Linked devices › Link a device › *Link with phone number instead*, then type the code. It expires in about a minute.\n\n⚠️ Only pair numbers whose owners agree: Shadow will be able to read and send messages on that account.`,
+          ),
+          onLinked: (n) => ctx.reply(`✅ ${n} is linked! Shadow now runs on that number too, in private mode, so only its owner can use it. They can send ${config.PREFIX}menu from their own WhatsApp.`),
+          onFail: (reason) => ctx.reply(`❌ Pairing ${number} failed: ${reason}\nSend ${config.PREFIX}pair ${number} to try again.`),
+        })
+      } catch (e) {
+        // already pairing, cooling down after a refusal, or WhatsApp could not be reached
+        await ctx.reply(`❌ Could not pair ${number}: ${e?.message || e}`).catch(() => {})
+      }
     },
   },
   {

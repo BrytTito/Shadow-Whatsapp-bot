@@ -5,20 +5,49 @@ import fs from 'node:fs'
 import util from 'node:util'
 import config from './config.js'
 import { loadPlugins } from './lib/handler.js'
-import { startAll, sessions } from './lib/sessions.js'
+import { startAll, sessions, registered } from './lib/sessions.js'
 import { startReminders } from './lib/reminders.js'
+import { runCleanup, relieveDiskPressure, emergencyCleanup, rotateLog, freeMB } from './lib/cleanup.js'
 
 const started = Date.now()
 
-// also write everything shown in the window to logs/shadow.log (handy for fixing problems)
+// also write everything shown in the window to logs/shadow.log (handy for fixing problems).
+// Trim it first: on a full disk an unbounded log is the first thing that must go.
 fs.mkdirSync('logs', { recursive: true })
-const logFile = fs.createWriteStream('logs/shadow.log', { flags: 'a' })
+rotateLog()
+
+let logFile
+function openLog() {
+  const stream = fs.createWriteStream('logs/shadow.log', { flags: 'a' })
+  stream.on('error', () => {
+    // usually ENOSPC. Stop writing, free space, then open the file again in a minute.
+    stream.destroy()
+    setTimeout(() => { rotateLog(); logFile = openLog() }, 60_000).unref()
+  })
+  return stream
+}
+logFile = openLog()
 for (const level of ['log', 'error']) {
   const orig = console[level].bind(console)
   console[level] = (...a) => {
     orig(...a)
-    logFile.write(`${new Date().toISOString()} ${util.format(...a)}\n`)
+    if (!logFile.destroyed) {
+      try { logFile.write(`${new Date().toISOString()} ${util.format(...a)}\n`) } catch {}
+    }
   }
+}
+
+const activeIds = () => [...sessions.keys()]
+const keepIds = () => registered().map((r) => r.id)
+const cleanup = (reason) =>
+  runCleanup({ activeIds: activeIds(), keepIds: keepIds(), reason })
+    .catch((e) => console.error('[cleanup] failed:', e.message))
+
+// Clean up BEFORE logging in. If the disk is full, Baileys cannot write session files and
+// every message fails with ENOSPC, which is exactly what this removes.
+await cleanup('startup')
+if ((freeMB() ?? Infinity) < config.CACHE_MIN_FREE_MB) {
+  await relieveDiskPressure({ activeIds: activeIds(), keepIds: keepIds(), headroomMB: 200 }).catch(() => {})
 }
 
 // small web page so hosts see the bot as alive (and uptime monitors can ping it)
@@ -40,4 +69,20 @@ console.log(`🖤 ${config.BOT_NAME} starting — ${n} commands loaded`)
 await startAll()
 startReminders()
 
-process.on('unhandledRejection', (e) => console.error('unhandled:', e?.message || e))
+// keep the disk tidy while running: a full pass every 6 hours, and a check every minute
+// that switches to auto-clean as soon as the drive reaches CACHE_CLEAN_AT_PERCENT (99%).
+setInterval(() => cleanup('scheduled'), 6 * 60 * 60_000).unref()
+setInterval(
+  () => relieveDiskPressure({ activeIds: activeIds(), keepIds: keepIds() })
+    .catch((e) => console.error('[cleanup] disk check failed:', e.message)),
+  60_000,
+).unref()
+
+process.on('unhandledRejection', (e) => {
+  if (e?.code === 'ENOSPC') {
+    console.error('unhandled: disk is full — freeing space:', e?.message || e)
+    emergencyCleanup({ activeIds: activeIds(), keepIds: keepIds() }).catch(() => {})
+    return
+  }
+  console.error('unhandled:', e?.message || e)
+})

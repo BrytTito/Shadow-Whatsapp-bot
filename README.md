@@ -47,6 +47,34 @@ Their number then runs Shadow too — with its own settings, in private mode, an
 Paired logins live in `sessions/<number>` and are restarted automatically. Each number uses roughly
 50–100 MB of RAM. Only pair people who agree: Shadow can read and send messages on their account.
 
+### If pairing fails
+
+- Use the full international number, no `+` and no leading `0` (`0241…` becomes `233241…`).
+- The number must have WhatsApp and must not already be linked to Shadow.
+- WhatsApp answers `bad-request` when codes are requested too quickly. Shadow now allows one
+  attempt per number at a time and waits 45 seconds after a refusal. If `.pair` says to wait,
+  do — retrying immediately is what gets the number temporarily rate-limited.
+- Turn off any VPN on the phone and on the computer, then try again after a minute.
+
+## Automatic disk cleanup
+
+Shadow keeps copies of view-once media (`saved/viewonce/`) and a log (`logs/shadow.log`). It also
+writes the WhatsApp login as many small files under `session/` and `sessions/<number>/`. On its own
+that data can fill a small disk, and a full disk makes WhatsApp throw `ENOSPC` on every message.
+
+Shadow handles this automatically — no command needed:
+
+| When | What it does |
+| --- | --- |
+| At start | trims the log, deletes media older than `CACHE_MAX_AGE_DAYS` or above `CACHE_MAX_MB`, removes temp files and session folders of numbers that are no longer linked |
+| Every 6 hours | runs that same full pass |
+| Every minute | checks the disk; at **99% full** (or free space below `CACHE_MIN_FREE_MB`) it deletes **all** saved view-once media, trims the log and clears dead session folders until there is room |
+| On `ENOSPC` | frees space immediately, retries the failed credential write once, and keeps the bot connected instead of crashing |
+
+The defaults are in `config.env.example`: `CACHE_MAX_MB=200`, `CACHE_MAX_AGE_DAYS=30`,
+`CACHE_CLEAN_AT_PERCENT=99`, `CACHE_MIN_FREE_MB=300`, `LOG_MAX_MB=5`. Files that are less than an
+hour old are never treated as leftovers, so a media download or a pairing in progress is not touched.
+
 ## Updating
 
 Send `.update` to see if GitHub has newer code, and `.update now` to download it and restart.
@@ -157,4 +185,4 @@ change `AI_IMAGE_MODEL` in `config.env` (default `gemini-3.1-flash-image`).
 - `vv` (view-once) is owner-only and sends the media to your own chat.
 - View-once media is downloaded and kept in `saved/viewonce/` (with `index.json`) as soon as it
   arrives, so `vv` still works after a restart or once the original download link expires.
-  Delete that folder to clear the copies.
+  It is deleted automatically by the rules above; delete that folder to clear the copies now.
