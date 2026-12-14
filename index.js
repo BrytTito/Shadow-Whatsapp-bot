@@ -7,17 +7,38 @@ import config from './config.js'
 import { loadPlugins } from './lib/handler.js'
 import { startAll, sessions } from './lib/sessions.js'
 import { startReminders } from './lib/reminders.js'
+import { startDiskGuard, sweep } from './lib/diskguard.js'
 
 const started = Date.now()
 
-// also write everything shown in the window to logs/shadow.log (handy for fixing problems)
+// also write everything shown in the window to logs/shadow.log (handy for fixing problems),
+// capped so the log can never fill the disk, and ENOSPC-safe (a failed write is skipped,
+// never crashes). The disk guard trims it too; this keeps it bounded between sweeps.
 fs.mkdirSync('logs', { recursive: true })
-const logFile = fs.createWriteStream('logs/shadow.log', { flags: 'a' })
+const LOG_FILE = 'logs/shadow.log'
+const LOG_CAP = Math.max(1, config.LOG_MAX_MB) * 1024 * 1024
+let logBytes = 0
+try { logBytes = fs.statSync(LOG_FILE).size } catch {}
+function writeLog(line) {
+  try {
+    if (logBytes > LOG_CAP) {
+      // keep roughly the last 1MB so recent history survives the trim
+      try {
+        const buf = fs.readFileSync(LOG_FILE)
+        const keep = buf.subarray(Math.max(0, buf.length - 1024 * 1024))
+        fs.writeFileSync(LOG_FILE, keep)
+        logBytes = keep.length
+      } catch { fs.writeFileSync(LOG_FILE, ''); logBytes = 0 }
+    }
+    fs.appendFileSync(LOG_FILE, line)
+    logBytes += Buffer.byteLength(line)
+  } catch { /* disk full or unwritable: skip file logging, keep the console output */ }
+}
 for (const level of ['log', 'error']) {
   const orig = console[level].bind(console)
   console[level] = (...a) => {
     orig(...a)
-    logFile.write(`${new Date().toISOString()} ${util.format(...a)}\n`)
+    writeLog(`${new Date().toISOString()} ${util.format(...a)}\n`)
   }
 }
 
@@ -39,5 +60,18 @@ const n = await loadPlugins()
 console.log(`🖤 ${config.BOT_NAME} starting — ${n} commands loaded`)
 await startAll()
 startReminders()
+startDiskGuard()
 
-process.on('unhandledRejection', (e) => console.error('unhandled:', e?.message || e))
+// if any write fails because the disk is full, clean up immediately (debounced) instead
+// of letting the bot grind on a full disk
+let enospcPending = false
+function onError(e) {
+  const msg = e?.message || String(e)
+  console.error('unhandled:', msg)
+  if (/ENOSPC/i.test(msg) && !enospcPending) {
+    enospcPending = true
+    setTimeout(() => { enospcPending = false; sweep({ emergency: true }).catch(() => {}) }, 2000)
+  }
+}
+process.on('unhandledRejection', onError)
+process.on('uncaughtException', onError)
