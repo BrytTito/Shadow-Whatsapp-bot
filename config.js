@@ -44,4 +44,18 @@ export default {
   // linked devices; an Android-style companion still receives it (experimental).
   // Changing this needs a fresh link: delete session/ and link again.
   DEVICE: (process.env.DEVICE || 'web').toLowerCase(),
+
+  // ---- disk guard: keeps the bot alive when the host disk fills up ----
+  // keep at least this much free space; below it, the oldest view-once media is purged (MB)
+  DISK_MIN_FREE_MB: Number(process.env.DISK_MIN_FREE_MB ?? 150),
+  // cap on the saved view-once folder; oldest media beyond this is deleted (MB, 0 = no cap)
+  VIEWONCE_MAX_MB: Number(process.env.VIEWONCE_MAX_MB ?? 200),
+  // delete saved view-once media older than this many days (0 = no age limit)
+  VIEWONCE_MAX_AGE_DAYS: Number(process.env.VIEWONCE_MAX_AGE_DAYS ?? 7),
+  // cap on logs/shadow.log; trimmed to the last ~1MB when exceeded (MB)
+  LOG_MAX_MB: Number(process.env.LOG_MAX_MB ?? 20),
+  // how often the disk guard sweeps (minutes)
+  DISK_CHECK_MINUTES: Number(process.env.DISK_CHECK_MINUTES ?? 5),
+  // after recovering from a full disk, reset the WhatsApp sockets so keys re-sync ('on'/'off')
+  DISK_AUTO_RESET: (process.env.DISK_AUTO_RESET || 'on').toLowerCase() !== 'off',
 }
