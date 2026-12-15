@@ -1,9 +1,13 @@
 // Stickers and media tools.
 import config from '../config.js'
 import { imageToSticker, videoToSticker, stickerToImage, addExif } from '../lib/sticker.js'
-import { capture, get, ensureMedia, resend, contentOf, hasMedia, allSaved, cloudFirst, whereLine } from '../lib/viewonce.js'
-import { allDeleted, ensureDeletedMedia, contentOf as deletedContentOf } from '../lib/deleted.js'
-import { cloudEnabled, listTree, remotePath, downloadBuffer } from '../lib/cloud.js'
+import { capture, get, ensureMedia, resend, contentOf, hasMedia, allSaved, cloudFirst, whereLine, clearSaved } from '../lib/viewonce.js'
+import { allDeleted, ensureDeletedMedia, contentOf as deletedContentOf, clearDeletedMedia } from '../lib/deleted.js'
+import { cloudEnabled, listTree, remotePath, downloadBuffer, clearRemote } from '../lib/cloud.js'
+
+// .storage clear asks for a second message within a minute before it deletes anything
+const pendingClear = new Map() // requester -> expiry time
+const CLEAR_WINDOW = 60_000
 
 // ---------- cloud-only items for .storage ----------
 
@@ -164,11 +168,12 @@ export const commands = [
     // Owner only: everything Shadow has kept — view-once media and deleted messages —
     // across all chats and linked numbers. Always sent privately to whoever asked.
     name: 'storage', aliases: ['vault', 'vvstorage'], ...M, owner: true,
-    usage: '[vv|deleted] [count|all]',
+    usage: '[vv|deleted] [count|all] | clear',
     short: 'Send saved view-once + deleted media to you privately',
-    desc: 'Owner only: every view-once photo/video and deleted message Shadow kept, across all chats and linked numbers, sent to you privately. Add "vv" or "deleted" to pick one kind, a number to send only that many (max 100), or "all" for everything. Includes everything in the cloud archive',
+    desc: 'Owner only: every view-once photo/video and deleted message Shadow kept, across all chats and linked numbers, sent to you privately. Add "vv" or "deleted" to pick one kind, a number to send only that many (max 100), or "all" for everything. Includes everything in the cloud archive. "clear" permanently deletes everything in the cloud archive folder plus the saved media on the server (asks to confirm first)',
     async run(ctx) {
       const words = ctx.args.map((a) => String(a).toLowerCase())
+      if (words[0] === 'clear') return clearStorage(ctx, words[1] === 'confirm')
       const only = words.find((a) => ['vv', 'viewonce', 'deleted', 'deletes'].includes(a))
       const asked = Number(words.find((a) => /^\d+$/.test(a)))
       const everything = words.includes('all')
@@ -272,3 +277,40 @@ export const commands = [
     },
   },
 ]
+
+async function clearStorage(ctx, confirmed) {
+  const who = ctx.senderNumber || ctx.sender
+  const vvLocal = allSaved().length
+  const delLocal = allDeleted().filter((e) => e.kind !== 'text').length
+  if (!confirmed || !(pendingClear.get(who) > Date.now())) {
+    let cloudCount = ''
+    if (cloudEnabled()) {
+      const all = await listTree('')
+      cloudCount = all ? `\n☁️ In the cloud (${remotePath()}): *${all.length}* file(s) — the whole folder is wiped` : '\n☁️ Cloud: could not count the files'
+    }
+    pendingClear.set(who, Date.now() + CLEAR_WINDOW)
+    return ctx.reply(
+      '⚠️ *Clear storage*\n' +
+      'This permanently deletes EVERYTHING in the cloud archive folder, plus every saved view-once and deleted-message photo/video/voice note on the server.\n' +
+      `💾 On the server: 👀 ${vvLocal} view-once, 🗑️ ${delLocal} deleted media${cloudCount}\n` +
+      'Deleted *text* messages are kept. This cannot be undone.\n\n' +
+      `Send *${config.PREFIX}storage clear confirm* within 1 minute to go ahead.`)
+  }
+  pendingClear.delete(who)
+  await ctx.react('⏳')
+  const notes = []
+  let cloudRemoved = 0
+  if (cloudEnabled()) {
+    // everything under the archive folder (mega:Shadow …), not only the media folders
+    const r = await clearRemote('')
+    if (!r.ok) notes.push(`⚠️ Could not clear the cloud: ${String(r.err || '').split('\n')[0]}`)
+    else cloudRemoved = r.removed || 0
+  }
+  const local = clearSaved() + clearDeletedMedia()
+  await ctx.react('✅')
+  return ctx.reply(
+    '🧹 *Storage cleared*\n' +
+    `💾 ${local} file(s) removed from the server` +
+    (cloudEnabled() ? `\n☁️ ${cloudRemoved} file(s) removed from the cloud` : '') +
+    (notes.length ? `\n${notes.join('\n')}` : ''))
+}
