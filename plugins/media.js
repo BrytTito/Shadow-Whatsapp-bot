@@ -1,7 +1,7 @@
 // Stickers and media tools.
 import config from '../config.js'
 import { imageToSticker, videoToSticker, stickerToImage, addExif } from '../lib/sticker.js'
-import { capture, get, ensureMedia, resend, contentOf, hasMedia, allSaved, cloudFirst, whereLine, clearSaved } from '../lib/viewonce.js'
+import { capture, get, ensureMedia, resend, contentOf, hasMedia, allSaved, cloudFirst, whereLine, clearSaved, chatSkipped } from '../lib/viewonce.js'
 import { allDeleted, ensureDeletedMedia, contentOf as deletedContentOf, clearDeletedMedia } from '../lib/deleted.js'
 import { cloudEnabled, listTree, remotePath, downloadBuffer, clearCount, clearCloud, megaNative } from '../lib/cloud.js'
 
@@ -50,15 +50,17 @@ async function cloudOnly(source, known) {
 // View-once: catch the media as it arrives, save it, and reuse it for `.vv`/antivv.
 // All the storage lives in lib/viewonce.js so it survives restarts.
 export async function watch(ctx) {
-  const entry = capture(ctx.sock, ctx.msg)
+  // a chat left out with `.autovv skip`: remember the message only in memory (so an
+  // explicit .vv still works) — nothing is downloaded, saved or uploaded
+  const skipped = isSkipped(ctx)
+  const entry = capture(ctx.sock, ctx.msg, skipped ? { download: false, keep: false } : undefined)
   if (!entry) return false
   console.log(`[viewonce] arrived in ${ctx.isGroup ? 'group' : 'chat'} from ${ctx.senderNumber || ctx.sender} on ${ctx.shadow.id}: ${entry.type} media=${hasMedia(entry.node)}`)
 
   // antivv: p = send to the owner privately, g = re-post in the same chat
   const mode = ctx.db.settings().antivv || 'off'
   if (mode === 'off' || ctx.fromMe) return false
-  // chats switched off with `.autovv skip` stay quiet (the media is still saved for .vv/.storage)
-  if (isSkipped(ctx)) return false
+  if (skipped) return false
   const buf = await ensureMedia(ctx.sock, entry)
   if (!buf) return false // WhatsApp gave this device no media to download
   const owner = ctx.shadow.isMain ? config.OWNER_NUMBER[0] : ctx.shadow.owners[0]
@@ -80,11 +82,10 @@ const skipList = (ctx) => {
 }
 
 function isSkipped(ctx) {
-  const list = ctx.db.settings().antivvSkip
-  if (!list) return false
-  if (list[ctx.chat]) return true
+  const s = ctx.db.settings()
+  if (s.antivvSkip?.[ctx.chat]) return true
   // a DM can arrive as a phone jid or as a lid; match the sender's number too
-  return !ctx.isGroup && !!ctx.senderNumber && !!list[`${ctx.senderNumber}@s.whatsapp.net`]
+  return !ctx.isGroup && chatSkipped(s, ctx.msg?.key, ctx.senderNumber)
 }
 
 /** Which chat `.autovv skip|unskip` means: a number given, else the chat it is sent in. */
@@ -120,7 +121,7 @@ async function autovvSkip(ctx, sub) {
   if (sub === 'skip') {
     list[t.jid] = t.label; ctx.db.save()
     const mode = ctx.db.settings().antivv || 'off'
-    return ctx.reply(`🙈 Auto view-once is now OFF for ${t.label}. Every other chat stays ${mode === 'off' ? 'as set (auto view-once is currently off everywhere)' : 'on'}.\nView-once media there is still saved, so ${config.PREFIX}vv and ${config.PREFIX}storage still work.\nUndo: ${config.PREFIX}autovv unskip${ctx.args[1] ? ' ' + ctx.args.slice(1).join(' ') : ''}`)
+    return ctx.reply(`🙈 Auto view-once is now OFF for ${t.label}. Every other chat stays ${mode === 'off' ? 'as set (auto view-once is currently off everywhere)' : 'on'}.\nView-once from there is no longer saved or uploaded to the cloud.\nUndo: ${config.PREFIX}autovv unskip${ctx.args[1] ? ' ' + ctx.args.slice(1).join(' ') : ''}`)
   }
   if (!list[t.jid]) return ctx.reply(`${t.label} was not left out. See ${config.PREFIX}autovv skipped.`)
   delete list[t.jid]; ctx.db.save()
@@ -212,7 +213,7 @@ export const commands = [
     },
   },
   {
-    name: 'autovv', aliases: ['antivv'], usage: 'p|g|off | skip|unskip [number] | skipped', short: 'Auto-save view-once (no reply needed)', desc: 'Auto-save & reveal view-once without replying .vv: p = saved + sent to you privately, g = re-posted in the same chat, off = off. "skip" turns it off for ONE chat (send it in that chat, or add a number) while every other chat stays on; "unskip" turns that chat back on; "skipped" lists them', ...M, owner: true,
+    name: 'autovv', aliases: ['antivv'], usage: 'p|g|off | skip|unskip [number] | skipped', short: 'Auto-save view-once (no reply needed)', desc: 'Auto-save & reveal view-once without replying .vv: p = saved + sent to you privately, g = re-posted in the same chat, off = off. "skip" turns it off for ONE chat (send it in that chat, or add a number) while every other chat stays on — view-once from there is then not saved or uploaded either; "unskip" turns that chat back on; "skipped" lists them', ...M, owner: true,
     run(ctx) {
       const v = ctx.args[0]?.toLowerCase()
       if (['skip', 'unskip', 'skipped', 'list'].includes(v)) return autovvSkip(ctx, v)
