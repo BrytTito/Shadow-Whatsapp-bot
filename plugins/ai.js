@@ -86,6 +86,13 @@ const LINK = /(https?:\/\/|www\.|chat\.whatsapp\.com)/i
 // shown to anyone who tries to switch auto-reply on without the owner's approval
 const NO_ACCESS = `🔒 Sorry, ask ${config.AI_GATEKEEPER} for permission or contact boss ${config.AI_NAME}.`
 
+// Say which number needs approval, so the owner can copy it straight into .allowai
+function noAccess(ctx) {
+  const n = accountAllowed(ctx) ? ctx.senderNumber : ctx.shadow.id
+  console.log(`[autoreply] refused on ${ctx.shadow.id}: ${n || `hidden number ${ctx.sender}`} is not on the .allowai list`)
+  return ctx.reply(NO_ACCESS + (n ? `\n\nOwner: send ${config.PREFIX}allowai ${n} from the main number.` : ''))
+}
+
 // The main owner's .allowai list decides who may use auto-reply. It lives in the main
 // account's data, so someone running Shadow on a paired number cannot approve himself.
 const onList = (n) => !!n && (mainDb.settings().aiAllowed || []).includes(n)
@@ -270,7 +277,7 @@ export const commands = [
       const allowed = aiApproved(ctx)
 
       if (a === 'all' || a === 'dm' || a === 'dms') {
-        if (!ctx.isOwner || (b === 'on' && !allowed)) return ctx.reply(NO_ACCESS)
+        if (!ctx.isOwner || (b === 'on' && !allowed)) return noAccess(ctx)
         if (!['on', 'off'].includes(b)) return ctx.reply(`Use ${p}autoreply ${a} on / ${p}autoreply ${a} off.`)
         if (a === 'all') {
           s.autoreply = b === 'on'; ctx.db.save()
@@ -287,7 +294,7 @@ export const commands = [
       if (['on', 'off'].includes(a)) {
         // in a group only the bot owner decides whether Tito chats there; in a private
         // chat the owner or an .allowai-approved number can switch it on.
-        if (a === 'on' && ctx.isOwner && !allowed) return ctx.reply(NO_ACCESS)
+        if (a === 'on' && ctx.isOwner && !allowed) return noAccess(ctx)
         // in your own chat it covers every private message this number receives
         if (ctx.isSelfChat) {
           s.autoreplyDms = a === 'on'
@@ -300,7 +307,7 @@ export const commands = [
         if (ctx.isGroup) {
           if (!ctx.isOwner) return ctx.reply('🔒 Only the bot owner can switch AI chatting on or off in a group.')
         } else if (!allowed && !ctx.isOwner) {
-          return ctx.reply(NO_ACCESS)
+          return noAccess(ctx)
         }
         g.autoReply = a === 'on'; g.autoReplyBy = ctx.isOwner ? 'owner' : 'user'; ctx.db.save()
         return ctx.reply(a === 'on'
@@ -336,7 +343,7 @@ export const commands = [
         return ctx.reply(`👋 *${config.AI_NAME}* will stop answering in this chat. Send ${config.PREFIX}tito to start again.`)
       }
       if (!ctx.args.length || a === 'on') {
-        if (!aiApproved(ctx)) return ctx.reply(NO_ACCESS)
+        if (!aiApproved(ctx)) return noAccess(ctx)
         if (s.autoreply === false) {
           return ctx.reply(`⏸️ The owner has paused AI auto-reply everywhere. Ask them to send ${config.PREFIX}autoreply all on.`)
         }

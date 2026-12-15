@@ -630,6 +630,30 @@ await test('a paired number needs .allowai before it can use auto-reply', async 
   }
 })
 
+await test('allowai works for hidden numbers and loosely typed numbers', async () => {
+  const hidden = '9990088@lid' // WhatsApp shows only this id, never the phone number
+  const lidSock = { ...sock, signalRepository: { lidMapping: {
+    getPNForLID: async () => null,
+    getLIDForPN: async (pn) => (pn.startsWith('233500000088@') ? hidden : null),
+  } } }
+  const ask = async () => {
+    sent = []
+    await handleMessage(lidSock, { key: { remoteJid: hidden, fromMe: false, id: 'lid' + Math.random() }, message: { conversation: '.autoreply on' }, pushName: 'x' })
+    return sent.map((s) => s.content.text).join('\n')
+  }
+  assert.match(await ask(), /Goddess Amanda/)
+  assert.match(await send('.allowai +233 50 000 0088', { from: OWNER }), /233500000088 can now switch/)
+  assert.match(await ask(), /is \*on\* in this chat/)
+  await send('.allowai del 233500000088', { from: OWNER })
+  assert.match(await ask(), /Goddess Amanda/)
+  // tagging somebody puts their hidden id in the text; that id is not a phone number
+  assert.match(await send('.allowai @123456789012345', { from: OWNER, mentions: [MEMBER_LID] }), /233500000003 can now switch/)
+  await send('.allowai del 233500000003', { from: OWNER })
+  // 233 followed by the local 0 is the same number
+  assert.match(await send('.allowai 2330500000088', { from: OWNER }), /233500000088 can now switch/)
+  assert.match(await send('.allowai del 233500000088', { from: OWNER }), /can no longer/)
+})
+
 await test('imagine asks for a prompt and a key', async () => {
   const config = (await import('../config.js')).default
   const savedKey = config.GEMINI_API_KEY

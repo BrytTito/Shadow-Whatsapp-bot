@@ -15,8 +15,11 @@ const O = { category: 'owner', owner: true }
 
 // turn a mention / reply / typed number into a plain phone number
 async function numberOf(ctx) {
-  const typed = ctx.args.map((a) => a.replace(/\D/g, '')).find((n) => n.length >= 9)
-  if (typed) return typed.startsWith('0') ? null : typed
+  // "+233 24 123 4567" arrives as several words, so fall back to joining the digits
+  const parts = ctx.args.filter((a) => /^[+\d()-]+$/.test(a)).map((a) => a.replace(/\D/g, ''))
+  const typed = parts.find((n) => n.length >= 9) || (parts.join('').length >= 9 ? parts.join('') : null)
+  // 2330241234567 is 233241234567 with the local 0 left in
+  if (typed) return typed.startsWith('0') ? null : typed.replace(/^2330(?=\d{9}$)/, '233')
   const [t] = ctx.targets()
   if (!t) return null
   if (digits(t)) return digits(t)
