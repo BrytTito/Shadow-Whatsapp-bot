@@ -59,8 +59,10 @@ Paired logins live in `sessions/<number>` and are restarted automatically. Each 
 ## Automatic disk cleanup
 
 Shadow keeps copies of view-once media (`saved/viewonce/`) and a log (`logs/shadow.log`). It also
-writes the WhatsApp login as many small files under `session/` and `sessions/<number>/`. On its own
-that data can fill a small disk, and a full disk makes WhatsApp throw `ENOSPC` on every message.
+keeps the WhatsApp login under `session/` and `sessions/<number>/`: `creds.json` plus `keys.log`,
+which holds all of that number's encryption keys. (Older versions wrote one tiny file per key, which
+could use up every file slot on a host and cause `ENOSPC` with plenty of space free. Those files are
+moved into `keys.log` at the next start, without linking again.) Never delete `keys.log` by hand.
 
 Shadow handles this automatically — no command needed:
 

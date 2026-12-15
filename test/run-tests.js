@@ -585,6 +585,50 @@ await test('joke tells a joke', async () => {
   assert.ok(t.length > 20)
 })
 
+// ---------- key storage ----------
+const { KeyStore } = await import('../lib/sessions.js')
+const { useMultiFileAuthState } = await import('baileys')
+const KEYS = path.join(TMP, 'keys')
+
+await test('old key files move into one file and keep their values', async () => {
+  const old = (await useMultiFileAuthState(KEYS)).state.keys
+  const group = '1203-16@g.us::99_1.0'
+  await old.set({ session: { '111.0': Buffer.from('v1'), '222.0': Buffer.from('two') }, 'sender-key': { [group]: Buffer.from('gk') } })
+  await old.set({ session: { '111.0': Buffer.from('v2') } }) // leaves a .bak behind
+  fs.writeFileSync(path.join(KEYS, 'creds.json'), '{"registered":true}')
+  const store = new KeyStore(KEYS)
+  assert.ok(await store.open() > 0)
+  assert.deepEqual(fs.readdirSync(KEYS).sort(), ['creds.json', 'keys.log'])
+  const got = await store.get('session', ['111.0', '222.0', 'missing'])
+  assert.equal(got['111.0'].toString(), 'v2')
+  assert.equal(got['222.0'].toString(), 'two')
+  assert.equal(Object.keys(got).length, 2)
+  assert.equal((await store.get('sender-key', [group]))[group].toString(), 'gk')
+  store.close()
+})
+
+await test('keys survive restarts, deletes, a torn write and compaction', async () => {
+  let store = new KeyStore(KEYS)
+  await store.open()
+  await store.set({ session: { '222.0': null } })
+  for (let i = 0; i < 400; i++) await store.set({ session: { '111.0': Buffer.alloc(20_000, i % 250) } })
+  assert.ok(store.size < 3 * 1024 * 1024, `keys.log did not shrink: ${store.size}`)
+  store.close()
+  await assert.rejects(store.set({ session: { x: Buffer.from('late') } }), { code: 'ENOENT' })
+  fs.appendFileSync(path.join(KEYS, 'keys.log'), '"session-333.0.json"\t{"type":"Buf') // crash mid-write
+  store = new KeyStore(KEYS)
+  await store.open()
+  await store.set({ session: { '444.0': Buffer.from('after') } })
+  store.close()
+  store = new KeyStore(KEYS)
+  await store.open()
+  const got = await store.get('session', ['111.0', '222.0', '333.0', '444.0'])
+  assert.deepEqual(Object.keys(got).sort(), ['111.0', '444.0'])
+  assert.deepEqual(got['111.0'], Buffer.alloc(20_000, 399 % 250))
+  assert.equal(got['444.0'].toString(), 'after')
+  store.close()
+})
+
 // stickers need FFmpeg, so only run these checks when it is installed
 const hasFfmpeg = (() => { try { execSync('ffmpeg -version', { stdio: 'ignore' }); return true } catch { return false } })()
 if (hasFfmpeg) {
