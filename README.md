@@ -3,17 +3,17 @@
 Your own WhatsApp bot, built from scratch on the open-source [Baileys](https://github.com/WhiskeySockets/Baileys) library.
 Every line is readable, and it only talks to WhatsApp (plus Google Gemini if you turn on AI). No outside session sites.
 
-## Commands (98)
+## Commands (99)
 
 | Category | Commands |
 |---|---|
 | General | menu / help, ping, alive, owner |
-| Owner | mode, addsudo, delsudo, sudolist, allowai, antidelete (on/chat/off), stats, backup, restore, broadcast |
+| Owner | mode, addsudo, delsudo, sudolist, allowai, antidelete (on/chat/off), stats, backup, restore, broadcast, cloud (now / test) |
 | Multi-user | pair, unpair, sessions |
 | System | update (check GitHub), update now (install + restart), reboot |
 | Group | kick, add, promote, demote, tagall, hidetag, close, open, link, revoke, setname, setdesc, ginfo, admins, ban, unban, banlist, ephemeral, pin, unpin, rules, setrules, report, leave |
 | Protection | antilink (off/delete/warn/kick), antiflood, antitag, warn, resetwarn, warnlimit, warns, welcome, goodbye, setwelcome, setgoodbye |
-| Media | sticker (image/GIF/video, `crop`, `pack | author`), take, toimg, vv, antivv (p/g/off — revealed media is also saved in `saved/viewonce/`), storage / vault (owner: send saved view-once to you privately, optional count) |
+| Media | sticker (image/GIF/video, `crop`, `pack | author`), take, toimg, vv, antivv (p/g/off — revealed media is also saved in `saved/viewonce/`), storage / vault (owner: view-once + deleted messages, sent to you privately) |
 | Tools | afk, filter, stop, del, poll, jid, remind, note, calc, define, qr, save, tovn, toaudio |
 | AI | ai (also reads photos), aireset, transcribe, persona, summarise, autoreply, tito, imagine |
 | Fun | fancy, flip, dice, 8ball, joke, truth, dare, trivia, top, wouldyourather, neverhaveiever |
@@ -66,14 +66,54 @@ Shadow handles this automatically — no command needed:
 
 | When | What it does |
 | --- | --- |
-| At start | trims the log, deletes media older than `CACHE_MAX_AGE_DAYS` or above `CACHE_MAX_MB`, removes temp files and session folders of numbers that are no longer linked |
+| At start | uploads anything the cloud archive is still missing (when `CLOUD_REMOTE` is set), trims the log, deletes media older than `CACHE_MAX_AGE_DAYS` or above `CACHE_MAX_MB`, removes temp files and session folders of numbers that are no longer linked |
 | Every 6 hours | runs that same full pass |
-| Every minute | checks the disk; at **99% full** (or free space below `CACHE_MIN_FREE_MB`) it deletes **all** saved view-once media, trims the log and clears dead session folders until there is room |
+| Every minute | checks the disk; at **99% full** (or free space below `CACHE_MIN_FREE_MB`) it tries one last upload, then deletes **all** local saved view-once/deleted media, trims the log and clears dead session folders until there is room |
 | On `ENOSPC` | frees space immediately, retries the failed credential write once, and keeps the bot connected instead of crashing |
 
 The defaults are in `config.env.example`: `CACHE_MAX_MB=200`, `CACHE_MAX_AGE_DAYS=30`,
 `CACHE_CLEAN_AT_PERCENT=99`, `CACHE_MIN_FREE_MB=300`, `LOG_MAX_MB=5`. Files that are less than an
 hour old are never treated as leftovers, so a media download or a pairing in progress is not touched.
+
+## Cloud archive (optional)
+
+With a cloud remote set, Shadow uploads every saved view-once photo/video and every deleted
+message as soon as it is kept, and `.storage` pulls the media back even after the local copy is
+gone. At 99% full the archive is uploaded once more before anything is deleted, so media is no
+longer lost to a full disk.
+
+It uses [rclone](https://rclone.org), which does the actual upload/download; Shadow only calls it.
+The bot code is provider-agnostic — Google Drive, Mega, OneDrive, Backblaze B2 and anything else
+rclone supports work the same way.
+
+```ini
+# example: Mega (20 GB free), after "rclone config" created a remote called "mega"
+CLOUD_REMOTE=mega:Shadow
+# keep local copies this many days after a verified upload (0 = move immediately)
+CLOUD_KEEP_DAYS=7
+```
+
+Setup, once:
+
+1. Install rclone (`winget install Rclone.Rclone`, or the portable `rclone.exe`).
+2. Create the remote: `rclone config` → new remote → pick the provider → sign in.
+   - **Google Drive** signs in through the browser. Since 2026 Google no longer accepts rclone's
+     shared login, so you must create your own free OAuth client ("Desktop app") in the Google
+     Cloud console and give its `client_id`/`client_secret` to the remote.
+   - **Mega** just asks for your email and password (plus a 2FA code if the account has one).
+3. Put `CLOUD_REMOTE=<remote>:Shadow` in `config.env` and restart.
+
+Commands: `.cloud` shows the state, `.cloud now` uploads everything immediately and `.cloud test`
+checks the login. Files land in `<remote>:Shadow/viewonce/<account>/` and
+`<remote>:Shadow/deleted/<account>/`, with the message details kept in the local `index.json`.
+
+Uploads are only marked done after rclone exits successfully. Cleanup removes the local copy after
+`CLOUD_KEEP_DAYS` days (or during the 99%/`ENOSPC` emergency, after a 60-second upload attempt).
+If the login breaks, uploads pause and retry with a growing delay instead of hammering Google/Mega;
+`.cloud test` clears the pause.
+
+Watch the free space on the cloud: a 15 GB Drive or 20 GB Mega fills quickly with videos. When it
+is full the uploads fail, and Shadow keeps retrying — it never deletes a file that has no cloud copy.
 
 ## Updating
 
@@ -186,3 +226,7 @@ change `AI_IMAGE_MODEL` in `config.env` (default `gemini-3.1-flash-image`).
 - View-once media is downloaded and kept in `saved/viewonce/` (with `index.json`) as soon as it
   arrives, so `vv` still works after a restart or once the original download link expires.
   It is deleted automatically by the rules above; delete that folder to clear the copies now.
+- Messages someone deletes for everyone are kept in `saved/deleted/` (text in `index.json`,
+  media as files) and can be sent back with `.storage deleted`. `.storage` sends everything,
+  always to your own chat, never into the group it was run in. Deleted-message copies also follow
+  the cleanup/cloud rules.

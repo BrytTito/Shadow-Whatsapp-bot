@@ -55,4 +55,9 @@ export default {
   CACHE_MIN_FREE_MB: Number(process.env.CACHE_MIN_FREE_MB || 300),
   // kept log file size; older lines are trimmed when Shadow starts
   LOG_MAX_MB: Number(process.env.LOG_MAX_MB || 5),
+  // cloud archive (rclone). Example: CLOUD_REMOTE=gdrive:Shadow
+  // Empty = off: everything stays on this computer.
+  CLOUD_REMOTE: (process.env.CLOUD_REMOTE || '').trim(),
+  // keep local copies this many days after a verified cloud upload (0 = move immediately)
+  CLOUD_KEEP_DAYS: Math.max(0, Number(process.env.CLOUD_KEEP_DAYS ?? 7) || 0),
 }

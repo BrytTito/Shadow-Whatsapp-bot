@@ -8,6 +8,7 @@ import { findParticipant, digits } from '../lib/context.js'
 import { commandList, stats } from '../lib/handler.js'
 import { discardAll } from '../lib/db.js'
 import { sessions } from '../lib/sessions.js'
+import { remember as rememberDeleted } from '../lib/deleted.js'
 
 const O = { category: 'owner', owner: true }
 
@@ -65,10 +66,22 @@ export async function watch(ctx) {
   if (proto && proto.type === 0 && proto.key?.id) { // 0 = REVOKE: someone deleted for everyone
     const original = cache.get(proto.key.id)
     cache.delete(proto.key.id)
-    if (mode === 'off' || !original) return true
+    if (!original) return true
+    const where = ctx.isGroup ? (await ctx.meta())?.subject || 'a group' : 'a private chat'
+    // Keep a copy of whatever was deleted — text and media — even when forwarding is off.
+    // This is what `.storage` sends back and what the cloud archive uploads.
+    try {
+      rememberDeleted(ctx.sock, original, {
+        account: ctx.shadow.id,
+        chat: ctx.chat,
+        group: ctx.isGroup ? where : '',
+      })
+    } catch (e) {
+      console.error('[deleted] could not archive:', e.message)
+    }
+    if (mode === 'off') return true
     const whoJid = ctx.senderNumber ? ctx.senderNumber + '@s.whatsapp.net' : ctx.sender
     const who = '@' + whoJid.split('@')[0]
-    const where = ctx.isGroup ? (await ctx.meta())?.subject || 'a group' : 'a private chat'
     const time = new Date().toLocaleString('en-GB', { timeZone: config.TIMEZONE })
     // send to this account's owner: the main owner, or for a paired account its own number
     const ownerNum = ctx.shadow.isMain ? config.OWNER_NUMBER[0] : ctx.shadow.owners[0]
@@ -81,7 +94,9 @@ export async function watch(ctx) {
     await ctx.sock.sendMessage(to, { forward: original }).catch(() => {})
     return true
   }
-  if (mode !== 'off' && !ctx.fromMe && ctx.type && ctx.type !== 'protocolMessage' && ctx.type !== 'reactionMessage') {
+  // Remember every incoming message (not only when antidelete is on), so a
+  // delete-for-everyone can still be archived after the fact.
+  if (!ctx.fromMe && ctx.type && ctx.type !== 'protocolMessage' && ctx.type !== 'reactionMessage') {
     cache.set(ctx.msg.key.id, ctx.msg)
     if (cache.size > MAX) cache.delete(cache.keys().next().value)
   }

@@ -2,6 +2,7 @@
 import config from '../config.js'
 import { imageToSticker, videoToSticker, stickerToImage, addExif } from '../lib/sticker.js'
 import { capture, get, ensureMedia, resend, contentOf, hasMedia, allSaved } from '../lib/viewonce.js'
+import { allDeleted, ensureDeletedMedia, contentOf as deletedContentOf } from '../lib/deleted.js'
 
 // View-once: catch the media as it arrives, save it, and reuse it for `.vv`/antivv.
 // All the storage lives in lib/viewonce.js so it survives restarts.
@@ -120,35 +121,80 @@ export const commands = [
     },
   },
   {
-    // Owner only: every view-once Shadow has saved across all chats and linked numbers.
-    // The media is always sent privately to whoever asked, never into a group.
+    // Owner only: everything Shadow has kept — view-once media and deleted messages —
+    // across all chats and linked numbers. Always sent privately to whoever asked.
     name: 'storage', aliases: ['vault', 'vvstorage'], ...M, owner: true,
-    usage: '[count]',
-    short: 'List saved view-once media (sent to you privately)',
-    desc: 'Owner only: all saved view-once media across every chat and linked number, sent to you privately. Add a number to send only that many (max 100)',
+    usage: '[vv|deleted] [count]',
+    short: 'Send saved view-once + deleted media to you privately',
+    desc: 'Owner only: every view-once photo/video and deleted message Shadow kept, across all chats and linked numbers, sent to you privately. Add "vv" or "deleted" to pick one kind, and a number to send only that many (max 100)',
     async run(ctx) {
-      const all = allSaved()
-      if (!all.length) return ctx.reply('🗄️ No view-once media saved yet.')
-      const asked = Number(ctx.args[0])
+      const words = ctx.args.map((a) => String(a).toLowerCase())
+      const only = words.find((a) => ['vv', 'viewonce', 'deleted', 'deletes'].includes(a))
+      const asked = Number(words.find((a) => /^\d+$/.test(a)))
       const LIMIT = Number.isFinite(asked) && asked > 0 ? Math.min(100, Math.floor(asked)) : 50
+
+      const vv = only === 'deleted' || only === 'deletes'
+        ? []
+        : allSaved().map((e) => ({ ...e, source: 'vv' }))
+      const del = only === 'vv' || only === 'viewonce'
+        ? []
+        : allDeleted().map((e) => ({ ...e, source: 'deleted' }))
+      const all = [...vv, ...del].sort((a, b) => (b.at || 0) - (a.at || 0))
+      if (!all.length) {
+        const what = only === 'vv' || only === 'viewonce' ? 'view-once media'
+          : only === 'deleted' || only === 'deletes' ? 'deleted messages' : 'view-once media or deleted messages'
+        return ctx.reply(`🗄️ No ${what} saved yet.`)
+      }
+
       const batch = all.slice(0, LIMIT)
-      const k = all.reduce((m, e) => ((m[e.type] = (m[e.type] || 0) + 1), m), {})
+      const k = all.reduce((m, e) => {
+        const key = e.source === 'deleted' && e.kind === 'text' ? 'text' : e.type
+        m[key] = (m[key] || 0) + 1
+        return m
+      }, {})
       // always the requester's own chat, so running this in a group never leaks media there
       const to = ctx.fromMe
         ? ctx.sock.user.id.split(':')[0] + '@s.whatsapp.net'
         : ctx.senderNumber ? ctx.senderNumber + '@s.whatsapp.net' : ctx.chat
+      const counts = [
+        k.imageMessage ? `📷 ${k.imageMessage}` : '',
+        k.videoMessage ? `🎥 ${k.videoMessage}` : '',
+        k.audioMessage ? `🎙️ ${k.audioMessage}` : '',
+        k.documentMessage ? `📄 ${k.documentMessage}` : '',
+        k.text ? `💬 ${k.text}` : '',
+      ].filter(Boolean).join('  ')
       await ctx.reply(
-        `🗄️ *View-once storage*\nTotal saved: *${all.length}*  (📷 ${k.imageMessage || 0}  🎥 ${k.videoMessage || 0}  🎙️ ${k.audioMessage || 0})\n` +
-        (all.length > LIMIT ? `Sending the ${LIMIT} most recent to you privately…` : 'Sending them to you privately…'))
+        `🗄️ *Shadow storage*\n👀 view-once: *${vv.length}*  🗑️ deleted: *${del.length}*` +
+        (counts ? `\n${counts}` : '') +
+        (all.length > LIMIT ? `\nSending the ${LIMIT} most recent to you privately…` : '\nSending them to you privately…'))
+
       let sent = 0, missing = 0, failed = 0, streak = 0
       for (const e of batch) {
-        const buf = await ensureMedia(ctx.sock, e).catch(() => null)
-        if (!buf?.length) { missing++; continue }
         const who = String(e.from || 'unknown').split('@')[0].split(':')[0]
         const when = new Date(e.at || Date.now()).toLocaleString('en-GB', { timeZone: config.TIMEZONE })
-        const cap = `👤 ${who}\n🔗 on ${e.account}\n🕒 ${when}${e.caption ? `\n📝 ${e.caption}` : ''}`
+        const place = e.group || (String(e.chat || '').endsWith('@g.us') ? 'a group' : 'a private chat')
+        const deleted = e.source === 'deleted'
+        // plain text someone deleted is re-sent as text; media is fetched (cloud if needed)
+        if (deleted && e.kind === 'text') {
+          try {
+            await ctx.sock.sendMessage(to, {
+              text: `🗑️ *Deleted message*\n👤 ${who}\n💬 ${place}\n🕒 ${when}\n\n${e.text || '(no text)'}`,
+            })
+            sent++
+            streak = 0
+          } catch {
+            failed++
+            if (++streak >= 3) break
+          }
+          await new Promise((r) => setTimeout(r, 600))
+          continue
+        }
+        const buf = await (deleted ? ensureDeletedMedia(e) : ensureMedia(ctx.sock, e)).catch(() => null)
+        if (!buf?.length) { missing++; continue }
+        const cap = `${deleted ? '🗑️ Deleted' : '👀 View-once'}\n👤 ${who}\n💬 ${place}\n🔗 on ${e.account}\n🕒 ${when}` +
+          (e.caption ? `\n📝 ${e.caption}` : '')
         try {
-          await ctx.sock.sendMessage(to, contentOf(e, buf, cap))
+          await ctx.sock.sendMessage(to, deleted ? deletedContentOf(e, buf, cap) : contentOf(e, buf, cap))
           sent++
           streak = 0
         } catch {
@@ -160,7 +206,7 @@ export const commands = [
       }
       const left = batch.length - sent - missing - failed
       const notes = []
-      if (missing) notes.push(`${missing} file${missing === 1 ? ' was' : 's were'} already deleted`)
+      if (missing) notes.push(`${missing} item${missing === 1 ? ' is' : 's are'} no longer available`)
       if (failed) notes.push(`${failed} could not be sent`)
       if (left > 0) notes.push(`${left} left for next time`)
       return ctx.reply(`✅ Sent ${sent} item${sent === 1 ? '' : 's'} privately.${notes.length ? `\n${notes.join(', ')}.` : ''}`)

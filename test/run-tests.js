@@ -7,6 +7,7 @@ import { execSync } from 'node:child_process'
 
 const TMP = path.join(os.tmpdir(), 'shadow-test-data')
 process.env.DATA_FILE = path.join(TMP, 'database.json')
+process.env.SAVED_DIR = path.join(TMP, 'saved') // keep test media out of the real saved/ folder
 process.env.OWNER_NUMBER = '233500000009'
 process.env.PREFIX = '.'
 process.env.GEMINI_API_KEY = '' // tests must never call the AI service
@@ -190,6 +191,33 @@ await test('antidelete sends deleted message to owner', async () => {
   sent = []
   await handleMessage(sock, { key: { remoteJid: GROUP, id: 'REV2', participant: MEMBER }, message: { protocolMessage: { type: 0, key: { id: 'S2' } } } })
   assert.equal(sent.length, 0)
+})
+
+await test('deleted messages are archived even when forwarding is off', async () => {
+  const { allDeleted } = await import('../lib/deleted.js')
+  await handleMessage(sock, { key: { remoteJid: GROUP, id: 'KEEP1', participant: MEMBER }, pushName: 'M', message: { conversation: 'deleted but kept' } })
+  sent = []
+  await handleMessage(sock, { key: { remoteJid: GROUP, id: 'REV3', participant: MEMBER }, message: { protocolMessage: { type: 0, key: { id: 'KEEP1' } } } })
+  assert.equal(sent.length, 0) // antidelete is off: nothing is forwarded
+  const kept = allDeleted().find((e) => e.id === 'KEEP1')
+  assert.ok(kept, 'message kept for .storage')
+  assert.equal(kept.text, 'deleted but kept')
+  assert.equal(kept.kind, 'text')
+  assert.equal(kept.group, 'Test Group')
+})
+await test('.storage sends deleted messages privately, never into the group', async () => {
+  sent = []
+  await handleMessage(sock, msg('.storage deleted', { from: OWNER }))
+  assert.ok(sent[0].jid === GROUP && /Shadow storage[\s\S]*deleted: \*[1-9]/.test(sent[0].content.text), 'header counts deleted messages')
+  const item = sent.find((s) => s.jid === OWNER)
+  assert.ok(item && /Deleted message[\s\S]*Test Group[\s\S]*deleted but kept/.test(item.content.text), 'text sent to the owner')
+  assert.ok(!sent.some((s) => s.jid === GROUP && s.content.text && /deleted but kept/.test(s.content.text)), 'group never receives it')
+})
+await test('.cloud reports when it is off and refuses to sync', async () => {
+  const t = await send('.cloud', { from: OWNER })
+  assert.match(t, /Cloud archive/)
+  assert.match(t, /Off/)
+  assert.match(await send('.cloud now', { from: OWNER }), /Cloud archive is off/)
 })
 
 await test('paired account: separate settings, private by default, its owner can use it', async () => {
