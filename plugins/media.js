@@ -3,7 +3,7 @@ import config from '../config.js'
 import { imageToSticker, videoToSticker, stickerToImage, addExif } from '../lib/sticker.js'
 import { capture, get, ensureMedia, resend, contentOf, hasMedia, allSaved, cloudFirst, whereLine, clearSaved } from '../lib/viewonce.js'
 import { allDeleted, ensureDeletedMedia, contentOf as deletedContentOf, clearDeletedMedia } from '../lib/deleted.js'
-import { cloudEnabled, listTree, remotePath, downloadBuffer, clearRemote } from '../lib/cloud.js'
+import { cloudEnabled, listTree, remotePath, downloadBuffer, clearCount, clearCloud, megaNative } from '../lib/cloud.js'
 
 // .storage clear asks for a second message within a minute before it deletes anything
 const pendingClear = new Map() // requester -> expiry time
@@ -170,7 +170,7 @@ export const commands = [
     name: 'storage', aliases: ['vault', 'vvstorage'], ...M, owner: true,
     usage: '[vv|deleted] [count|all] | clear',
     short: 'Send saved view-once + deleted media to you privately',
-    desc: 'Owner only: every view-once photo/video and deleted message Shadow kept, across all chats and linked numbers, sent to you privately. Add "vv" or "deleted" to pick one kind, a number to send only that many (max 100), or "all" for everything. Includes everything in the cloud archive. "clear" permanently deletes everything in the cloud archive folder plus the saved media on the server (asks to confirm first)',
+    desc: 'Owner only: every view-once photo/video and deleted message Shadow kept, across all chats and linked numbers, sent to you privately. Add "vv" or "deleted" to pick one kind, a number to send only that many (max 100), or "all" for everything. Includes everything in the cloud archive. "clear" permanently deletes EVERYTHING in the Mega account (every file, Rubbish Bin included) plus the saved media on the server (asks to confirm first)',
     async run(ctx) {
       const words = ctx.args.map((a) => String(a).toLowerCase())
       if (words[0] === 'clear') return clearStorage(ctx, words[1] === 'confirm')
@@ -285,13 +285,14 @@ async function clearStorage(ctx, confirmed) {
   if (!confirmed || !(pendingClear.get(who) > Date.now())) {
     let cloudCount = ''
     if (cloudEnabled()) {
-      const all = await listTree('')
-      cloudCount = all ? `\n☁️ In the cloud (${remotePath()}): *${all.length}* file(s) — the whole folder is wiped` : '\n☁️ Cloud: could not count the files'
+      const n = await clearCount()
+      const where = megaNative() ? `your WHOLE Mega account (${config.MEGA_EMAIL}), Rubbish Bin included — not only Shadow's files` : remotePath()
+      cloudCount = n === null ? `\n☁️ Cloud: could not count the files in ${where}` : `\n☁️ Cloud: *${n}* file(s) in ${where}`
     }
     pendingClear.set(who, Date.now() + CLEAR_WINDOW)
     return ctx.reply(
       '⚠️ *Clear storage*\n' +
-      'This permanently deletes EVERYTHING in the cloud archive folder, plus every saved view-once and deleted-message photo/video/voice note on the server.\n' +
+      `This permanently deletes EVERYTHING ${megaNative() ? 'in your Mega account' : 'in the cloud archive folder'}, plus every saved view-once and deleted-message photo/video/voice note on the server.\n` +
       `💾 On the server: 👀 ${vvLocal} view-once, 🗑️ ${delLocal} deleted media${cloudCount}\n` +
       'Deleted *text* messages are kept. This cannot be undone.\n\n' +
       `Send *${config.PREFIX}storage clear confirm* within 1 minute to go ahead.`)
@@ -301,8 +302,8 @@ async function clearStorage(ctx, confirmed) {
   const notes = []
   let cloudRemoved = 0
   if (cloudEnabled()) {
-    // everything under the archive folder (mega:Shadow …), not only the media folders
-    const r = await clearRemote('')
+    // Mega: the whole account; another remote: the whole archive folder
+    const r = await clearCloud()
     if (!r.ok) notes.push(`⚠️ Could not clear the cloud: ${String(r.err || '').split('\n')[0]}`)
     else cloudRemoved = r.removed || 0
   }

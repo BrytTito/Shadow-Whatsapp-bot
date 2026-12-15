@@ -116,8 +116,8 @@ which does not fit on small hosts); `CLOUD_REMOTE` defaults to `mega:Shadow`.
 Upload first, send second: auto view-once, `.vv` and antidelete wait until the media is in the
 cloud before sending it (up to 2 minutes; if the cloud is down it is still sent and the caption
 says so). `.storage` lists the cloud archive too, so it also sends files uploaded from another
-computer; `.storage all` sends everything. `.storage clear` permanently wipes the whole cloud archive folder and the saved media
-on the server (deleted text messages are kept); it asks you to send `.storage clear confirm`
+computer; `.storage all` sends everything. `.storage clear` permanently wipes the WHOLE Mega account (every file and folder, not only
+Shadow's, Rubbish Bin included) and the saved media on the server (deleted text messages are kept); it asks you to send `.storage clear confirm`
 within a minute first.
 
 Commands: `.cloud` shows the state, `.cloud now` uploads everything immediately and `.cloud test`
