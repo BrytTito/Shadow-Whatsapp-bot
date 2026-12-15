@@ -74,6 +74,18 @@ await test('menu lists categories', async () => {
   assert.ok(sent[0].content.image || sent[0].content.text) // picture + caption when media/menu.jpg exists
   for (const c of ['GENERAL', 'GROUP', 'PROTECTION', 'MEDIA', 'TOOLS', 'AI', 'FUN']) assert.match(t, new RegExp(c))
 })
+await test('menu still has its picture when MENU_IMAGE points to a missing file', async () => {
+  const config = (await import('../config.js')).default
+  const { menuImage } = await import('../plugins/general.js')
+  const old = config.MENU_IMAGE
+  config.MENU_IMAGE = 'menu.jpg' // what the live host is set to, with no such file there
+  try {
+    assert.equal(menuImage(), 'media/default-menu.jpg')
+    await send('.menu')
+    assert.deepEqual(sent[0].content.image, fs.readFileSync('media/default-menu.jpg'))
+    assert.match(sent[0].content.caption, /SHADOW/)
+  } finally { config.MENU_IMAGE = old }
+})
 await test('help for one command', async () => assert.match(await send('.help kick'), /Remove someone/))
 await test('ping replies', async () => assert.match(await send('.ping'), /Pinging/))
 await test('unknown command is ignored', async () => assert.equal(await send('.nothing'), ''))
@@ -211,7 +223,8 @@ await test('.storage sends deleted messages privately, never into the group', as
   sent = []
   await handleMessage(sock, msg('.storage deleted', { from: OWNER }))
   assert.ok(sent[0].jid === GROUP && /Shadow storage[\s\S]*deleted: \*[1-9]/.test(sent[0].content.text), 'header counts deleted messages')
-  const item = sent.find((s) => s.jid === OWNER)
+  // two messages deleted in the same millisecond can come in either order, so look through them all
+  const item = sent.find((s) => s.jid === OWNER && /deleted but kept/.test(s.content.text))
   assert.ok(item && /Deleted message[\s\S]*Test Group[\s\S]*deleted but kept/.test(item.content.text), 'text sent to the owner')
   assert.ok(!sent.some((s) => s.jid === GROUP && s.content.text && /deleted but kept/.test(s.content.text)), 'group never receives it')
 })

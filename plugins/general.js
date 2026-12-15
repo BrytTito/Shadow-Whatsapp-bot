@@ -13,15 +13,21 @@ const uptime = () => {
   return `${d ? d + 'd ' : ''}${h}h ${m}m`
 }
 
-// send the menu with its picture when there is one (media/menu.jpg), else as text
+// the menu picture: your own (MENU_IMAGE, or media/menu.jpg), else the one that ships with Shadow
+export const menuImage = () => [config.MENU_IMAGE, 'media/menu.jpg', 'media/default-menu.jpg'].find((f) => {
+  try { return !!f && fs.statSync(f).size > 0 } catch { return false }
+})
+
+// send the menu with its picture when there is one, else as text
 export async function sendMenu(sock, jid, text, opts = {}) {
-  if (config.MENU_IMAGE && fs.existsSync(config.MENU_IMAGE)) {
+  const file = menuImage()
+  if (file) {
     try {
-      return await sock.sendMessage(jid, { image: fs.readFileSync(config.MENU_IMAGE), caption: text }, opts)
+      return await sock.sendMessage(jid, { image: fs.readFileSync(file), caption: text }, opts)
     } catch (e) {
-      console.error('menu picture failed, sending text:', e.message)
+      console.error(`[menu] picture ${file} failed, sending text:`, e.message)
     }
-  }
+  } else console.log('[menu] no picture found, sending text')
   return sock.sendMessage(jid, { text }, opts)
 }
 
