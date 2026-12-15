@@ -1,7 +1,7 @@
 // Cloud archive: status, a manual push, and a connection test (Google Drive via rclone).
 import fs from 'node:fs'
 import config from '../config.js'
-import { cloudStatus, cloudRetry, rclone, remotePath } from '../lib/cloud.js'
+import { cloudStatus, cloudRetry, testCloud } from '../lib/cloud.js'
 import { archiveSaved, pendingSaved, allSaved } from '../lib/viewonce.js'
 import { archiveDeleted, pendingDeleted, allDeleted } from '../lib/deleted.js'
 
@@ -28,12 +28,14 @@ export const commands = [
         if (!s.binary) return ctx.reply('☁️ rclone is not installed. Install it (or set RCLONE_PATH in config.env) and try again.')
         cloudRetry()
         await ctx.reply(`🧪 Testing ${config.CLOUD_REMOTE}…`)
-        const r = await rclone(['lsf', remotePath(), '--dirs-only'], { timeout: 60_000 })
+        const r = await testCloud()
         if (!r.ok) {
-          return ctx.reply(`❌ ${config.CLOUD_REMOTE} is not reachable.\n${line(r.err || r.code)}\n\n` +
-            'If the login stopped working, run the Mega setup file again (setup-mega.cmd in ShadowTools).')
+          return ctx.reply(`❌ ${config.CLOUD_REMOTE} is not reachable.\n${line(r.err)}\n\n` +
+            (config.MEGA_EMAIL
+              ? 'Check MEGA_EMAIL / MEGA_PASSWORD and that two-factor is OFF on the Mega account.'
+              : 'If the login stopped working, run the Mega setup file again (setup-mega.cmd in ShadowTools).'))
         }
-        const folders = r.text.split('\n').map((s) => s.trim()).filter(Boolean).slice(0, 10)
+        const folders = r.folders.slice(0, 10)
         return ctx.reply(`✅ ${config.CLOUD_REMOTE} works.` +
           (folders.length ? `\nFolders: ${folders.join(', ')}` : '\nShadow will create its folders on the first upload.'))
       }
@@ -70,7 +72,7 @@ export const commands = [
       const t = [
         '☁️ *Cloud archive*',
         head,
-        s.binary ? `rclone: ${s.binary}` : 'rclone: not found',
+        s.binary ? `Uploader: ${s.binary}` : 'rclone: not found',
         `Local copies: kept ${config.CLOUD_KEEP_DAYS} day${config.CLOUD_KEEP_DAYS === 1 ? '' : 's'} after upload`,
         `Waiting to upload: *${waiting}*`,
         `Last upload: ${when(s.lastSuccess)}`,
