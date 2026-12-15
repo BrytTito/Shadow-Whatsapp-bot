@@ -103,6 +103,11 @@ Setup, once:
    - **Mega** just asks for your email and password (plus a 2FA code if the account has one).
 3. Put `CLOUD_REMOTE=<remote>:Shadow` in `config.env` and restart.
 
+On Windows, `tools\setup-mega.cmd` does the Mega login for you: it hides the password,
+stores it scrambled in `%APPDATA%\rclone\rclone.conf`, and checks the connection before it
+finishes. The rclone program, that login file and `config.env` are never part of this
+repository — only the small setup script is.
+
 Commands: `.cloud` shows the state, `.cloud now` uploads everything immediately and `.cloud test`
 checks the login. Files land in `<remote>:Shadow/viewonce/<account>/` and
 `<remote>:Shadow/deleted/<account>/`, with the message details kept in the local `index.json`.
