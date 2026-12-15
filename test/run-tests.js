@@ -526,6 +526,10 @@ await test('tito starts and stops a private chat', async () => {
   try {
     // the command is for private chats only
     assert.match(await send('.tito', { from: MEMBER }), /approved admin/)
+    // nobody can switch it on without the owner's approval
+    assert.match(await send('.tito', { from: MEMBER, group: false }), /Goddess Amanda/)
+    assert.equal(db.group(MEMBER).autoReply, false)
+    await send('.allowai 233500000003', { from: OWNER })
     // it needs a Gemini key before it can switch on
     assert.match(await send('.tito what is up', { from: MEMBER, group: false }), /not set up/)
     assert.match(await send('.tito', { from: MEMBER, group: false }), /not set up/)
@@ -544,6 +548,85 @@ await test('tito starts and stops a private chat', async () => {
     assert.equal(db.group(MEMBER).autoReply, false)
   } finally {
     config.GEMINI_API_KEY = savedKey
+  }
+})
+
+await test('auto-reply only answers approved people in private chats', async () => {
+  const config = (await import('../config.js')).default
+  const saved = { key: config.GEMINI_API_KEY, delay: config.AUTOREPLY_DELAY, fetch: globalThis.fetch }
+  let asked = 0
+  config.GEMINI_API_KEY = 'test-key'
+  config.AUTOREPLY_DELAY = 0
+  globalThis.fetch = async () => { asked++; return { ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text: 'hey' }] } }] }) } }
+  const says = async (from) => { const n = asked; await send('hello there', { from, group: false }); await new Promise((r) => setTimeout(r, 30)); return asked > n }
+  try {
+    await send('.allowai del 233500000003', { from: OWNER })
+    // a chat somebody switched on earlier without approval stays quiet now
+    db.group(MEMBER).autoReply = true
+    delete db.group(MEMBER).autoReplyBy
+    assert.equal(await says(MEMBER), false)
+    await send('.allowai 233500000003', { from: OWNER })
+    assert.equal(await says(MEMBER), true)
+    // a chat the owner switched on himself works without approval
+    Object.assign(db.group(ADMIN), { autoReply: true, autoReplyBy: 'owner' })
+    assert.equal(await says(ADMIN), true)
+    Object.assign(db.group(ADMIN), { autoReply: false })
+  } finally {
+    await send('.allowai del 233500000003', { from: OWNER })
+    db.group(MEMBER).autoReply = false
+    config.GEMINI_API_KEY = saved.key
+    config.AUTOREPLY_DELAY = saved.delay
+    globalThis.fetch = saved.fetch
+  }
+})
+
+await test('a paired number needs .allowai before it can use auto-reply', async () => {
+  const config = (await import('../config.js')).default
+  const { openDb } = await import('../lib/db.js')
+  const saved = { key: config.GEMINI_API_KEY, delay: config.AUTOREPLY_DELAY, fetch: globalThis.fetch }
+  const userDb = openDb(path.join(TMP, '233500000077.json'))
+  const SELF = '233500000077@s.whatsapp.net'
+  const out = []
+  let asked = 0
+  let n = 0
+  const user = {
+    ...sock, user: { id: '233500000077:3@s.whatsapp.net', lid: '9990077:3@lid' },
+    shadow: { id: '233500000077', isMain: false, owners: ['233500000077'], db: userDb },
+    async sendMessage(jid, c) { out.push({ jid, text: c.text }); return { key: { id: 'P' + out.length } } },
+  }
+  const go = async (chat, text, fromMe) => {
+    const before = out.length
+    await handleMessage(user, { key: { remoteJid: chat, fromMe, id: 'pair' + n++ }, message: { conversation: text }, pushName: 'x' })
+    await new Promise((r) => setTimeout(r, 30))
+    return out.slice(before).map((o) => o.text).join('\n')
+  }
+  config.GEMINI_API_KEY = 'test-key'
+  config.AUTOREPLY_DELAY = 0
+  globalThis.fetch = async () => { asked++; return { ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text: 'tito here' }] } }] }) } }
+  try {
+    // not approved: no way to switch it on, and they cannot approve themselves
+    for (const c of ['.autoreply on', '.autoreply dms on', '.autoreply all on', '.tito']) assert.match(await go(SELF, c, true), /Goddess Amanda/, c)
+    assert.match(await go(GROUP, '.autoreply on', true), /Goddess Amanda/)
+    assert.match(await go(SELF, '.allowai 233500000077', true), /Only the main bot owner/)
+    userDb.settings().autoreplyDms = true // switched on before this rule existed
+    assert.equal(await go('233500000081@s.whatsapp.net', 'hi', false), '')
+    userDb.settings().autoreplyDms = false
+    // approved: one command in their own chat answers everybody who writes to them
+    await send('.allowai 233500000077', { from: OWNER })
+    assert.match(await go('9990077@lid', '.autoreply on', true), /every private message/)
+    assert.equal(await go('233500000082@s.whatsapp.net', 'hi', false), 'tito here')
+    assert.equal(await go('9990083@lid', 'hi', false), 'tito here')
+    assert.equal(await go(GROUP, 'hi', false), '')
+    assert.equal(await go('1203@newsletter', 'hi', false), '')
+    // the owner takes it back: replies stop at once
+    await send('.allowai del 233500000077', { from: OWNER })
+    assert.equal(await go('233500000084@s.whatsapp.net', 'hi', false), '')
+    assert.equal(asked, 2)
+    assert.match(await go(SELF, '.autoreply off', true), /is \*off\*/)
+  } finally {
+    config.GEMINI_API_KEY = saved.key
+    config.AUTOREPLY_DELAY = saved.delay
+    globalThis.fetch = saved.fetch
   }
 })
 

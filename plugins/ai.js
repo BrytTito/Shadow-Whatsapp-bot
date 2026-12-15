@@ -1,6 +1,7 @@
 // AI with Google Gemini (free API key from https://aistudio.google.com/apikey).
 // Used for chat, voice-note transcription, summaries and custom personas.
 import config from '../config.js'
+import mainDb from '../lib/db.js'
 
 const history = new Map() // chat -> recent turns, so follow-up questions make sense
 
@@ -85,13 +86,29 @@ const LINK = /(https?:\/\/|www\.|chat\.whatsapp\.com)/i
 // shown to anyone who tries to switch auto-reply on without the owner's approval
 const NO_ACCESS = `🔒 Sorry, ask ${config.AI_GATEKEEPER} for permission or contact boss ${config.AI_NAME}.`
 
+// The main owner's .allowai list decides who may use auto-reply. It lives in the main
+// account's data, so someone running Shadow on a paired number cannot approve himself.
+const onList = (n) => !!n && (mainDb.settings().aiAllowed || []).includes(n)
+const accountAllowed = (ctx) => ctx.shadow.isMain || config.OWNER_NUMBER.includes(ctx.shadow.id) || onList(ctx.shadow.id)
+
+// may this person switch auto-reply on?
+const aiApproved = (ctx) => accountAllowed(ctx) && (ctx.isOwner || (ctx.shadow.isMain && onList(ctx.senderNumber)))
+
+// Checked on every message, so .allowai del stops the replies at once. On the main number a
+// private chat also needs the person to be approved, unless the owner switched it on himself.
+function chatEnabled(ctx, g) {
+  if (!accountAllowed(ctx)) return false
+  if (g.autoReply && (ctx.isGroup || !ctx.shadow.isMain || g.autoReplyBy === 'owner' || aiApproved(ctx))) return true
+  // "every private chat" means people only, not channels, broadcasts or WhatsApp itself
+  return !!ctx.db.settings().autoreplyDms && /@(s\.whatsapp\.net|lid)$/.test(ctx.chat) && !ctx.chat.startsWith('0@')
+}
+
 export async function watch(ctx) {
   if (ctx.fromMe || ctx.isCmd) return false
   const settings = ctx.db.settings()
   if (settings.autoreply === false) return false // global kill switch
   const g = ctx.db.group(ctx.chat)
-  const enabled = g.autoReply || (!ctx.isGroup && settings.autoreplyDms)
-  if (!enabled) return false
+  if (!chatEnabled(ctx, g)) return false
   if (!config.GEMINI_API_KEY) return false
   if (busy.has(ctx.chat)) return false
   const body = String(ctx.body || '').trim()
@@ -250,10 +267,10 @@ export const commands = [
       const g = ctx.db.group(ctx.chat)
       const s = ctx.db.settings()
       const [a, b] = ctx.args.map((x) => x.toLowerCase())
-      const allowed = ctx.isOwner || (s.aiAllowed || []).includes(ctx.senderNumber)
+      const allowed = aiApproved(ctx)
 
       if (a === 'all' || a === 'dm' || a === 'dms') {
-        if (!ctx.isOwner) return ctx.reply(NO_ACCESS)
+        if (!ctx.isOwner || (b === 'on' && !allowed)) return ctx.reply(NO_ACCESS)
         if (!['on', 'off'].includes(b)) return ctx.reply(`Use ${p}autoreply ${a} on / ${p}autoreply ${a} off.`)
         if (a === 'all') {
           s.autoreply = b === 'on'; ctx.db.save()
@@ -270,12 +287,22 @@ export const commands = [
       if (['on', 'off'].includes(a)) {
         // in a group only the bot owner decides whether Tito chats there; in a private
         // chat the owner or an .allowai-approved number can switch it on.
+        if (a === 'on' && ctx.isOwner && !allowed) return ctx.reply(NO_ACCESS)
+        // in your own chat it covers every private message this number receives
+        if (ctx.isSelfChat) {
+          s.autoreplyDms = a === 'on'
+          if (a === 'on') delete s.autoreply
+          ctx.db.save()
+          return ctx.reply(a === 'on'
+            ? `✅ AI auto-reply is *on*. ${config.AI_NAME} will answer every private message you receive. Send ${p}autoreply off here to stop.`
+            : `✅ AI auto-reply is *off* for your private messages. Chats or groups you switched on one by one stay on.`)
+        }
         if (ctx.isGroup) {
           if (!ctx.isOwner) return ctx.reply('🔒 Only the bot owner can switch AI chatting on or off in a group.')
-        } else if (!allowed) {
+        } else if (!allowed && !ctx.isOwner) {
           return ctx.reply(NO_ACCESS)
         }
-        g.autoReply = a === 'on'; ctx.db.save()
+        g.autoReply = a === 'on'; g.autoReplyBy = ctx.isOwner ? 'owner' : 'user'; ctx.db.save()
         return ctx.reply(a === 'on'
           ? '✅ AI auto-reply is *on* in this chat. It answers normal messages, not commands.'
           : '✅ AI auto-reply is *off* in this chat.')
@@ -283,7 +310,7 @@ export const commands = [
 
       return ctx.reply([
         `🤖 *AI auto-reply* (${config.AI_NAME})`,
-        `Here: *${g.autoReply ? 'on' : 'off'}*`,
+        `Here: *${chatEnabled(ctx, g) ? 'on' : 'off'}*`,
         `All chats: *${s.autoreply === false ? 'off' : 'on'}*`,
         `Any private chat: *${s.autoreplyDms ? 'on' : 'off'}*`,
         '',
@@ -309,13 +336,14 @@ export const commands = [
         return ctx.reply(`👋 *${config.AI_NAME}* will stop answering in this chat. Send ${config.PREFIX}tito to start again.`)
       }
       if (!ctx.args.length || a === 'on') {
+        if (!aiApproved(ctx)) return ctx.reply(NO_ACCESS)
         if (s.autoreply === false) {
           return ctx.reply(`⏸️ The owner has paused AI auto-reply everywhere. Ask them to send ${config.PREFIX}autoreply all on.`)
         }
         if (!config.GEMINI_API_KEY) {
           return ctx.reply('⚠️ AI is not set up yet. Ask the owner to add GEMINI_API_KEY.')
         }
-        g.autoReply = true; ctx.db.save()
+        g.autoReply = true; g.autoReplyBy = ctx.isOwner ? 'owner' : 'user'; ctx.db.save()
         return ctx.reply(`🤖 You can talk to *${config.AI_NAME}* here now. Send a normal message and Tito will answer. Send ${config.PREFIX}tito off to stop.`)
       }
 

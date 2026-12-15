@@ -204,21 +204,23 @@ back with `DEVICE=web` — everything except view-once still works.
 ## AI auto-reply (Tito)
 
 Tito answers normal messages (never commands) in chats where auto-reply is on, and keeps a
-short memory of each chat. In a **private chat** you can start talking to Tito yourself with
-`.tito`. In **groups**, only the owner can switch it on; anyone else needs approval first.
+short memory of each chat. In a **private chat**, people the owner approved with
+`.allowai` can start it themselves with `.tito`. In **groups**, only the owner can switch it on.
 
 - `.tito` — private chat only: start talking to Tito here. `.tito off` stops it, and
   `.tito <question>` asks one question without switching auto-reply on.
-- `.allowai 233XXXXXXXXX` — owner approves someone for group use (tagging or replying also works).
-- `.allowai del 233XXXXXXXXX` — remove their access. `.allowai` lists everyone approved.
+- `.allowai 233XXXXXXXXX` — owner approves someone to use auto-reply in their private chat (tagging or replying also works).
+- Someone running Shadow on **their own paired number** also needs `.allowai`. Once approved, they send
+  `.autoreply on` in their own chat (message yourself) and Tito answers every private message they get.
+  Only the main owner can use `.allowai`; a paired number cannot approve itself.
+- `.allowai del 233XXXXXXXXX` — remove their access; replies stop at once. `.allowai` lists everyone approved.
 - `.autoreply on` / `.autoreply off` — reply with Tito in **this chat** (group or private).
-  The owner can always do this. An approved person can do it in their own private chat, and in
-  a group only if they are a group admin.
+  The owner can always do this. An approved person can do it in their own private chat.
 - `.autoreply dms on` — owner only: answer **every** private chat, even ones never enabled.
 - `.autoreply all off` — owner only: global kill switch; `.autoreply all on` resumes.
 - `.autoreply` — show the current state.
 
-Anyone who tries to switch group auto-reply on without approval is told:
+Anyone who tries to switch auto-reply on without approval is told:
 `🔒 Sorry, ask Goddess Amanda for permission or contact boss Tito.`
 The names come from `AI_GATEKEEPER` and `AI_NAME` in `config.env`.
 

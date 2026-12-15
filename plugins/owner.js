@@ -6,7 +6,7 @@ import AdmZip from 'adm-zip'
 import config from '../config.js'
 import { findParticipant, digits } from '../lib/context.js'
 import { commandList, stats } from '../lib/handler.js'
-import { discardAll } from '../lib/db.js'
+import mainDb, { discardAll } from '../lib/db.js'
 import { sessions } from '../lib/sessions.js'
 import { remember as rememberDeleted, cloudFirst as deletedCloudFirst } from '../lib/deleted.js'
 import { cloudEnabled } from '../lib/cloud.js'
@@ -191,7 +191,9 @@ export const commands = [
   {
     name: 'allowai', usage: '[number | @user] | del number', short: 'Let someone use AI auto-reply', desc: 'Approve someone to switch AI auto-reply on in their chats', ...O,
     async run(ctx) {
-      const s = ctx.db.settings()
+      // one list for the whole bot, so a paired number can never approve itself
+      if (!ctx.isBoss) return ctx.reply(`🔒 Only the main bot owner can approve AI. Ask ${config.AI_GATEKEEPER} for permission or contact boss ${config.AI_NAME}.`)
+      const s = mainDb.settings()
       s.aiAllowed = [...new Set(s.aiAllowed || [])]
       const p = config.PREFIX
       const del = ['del', 'delete', 'remove'].includes(ctx.args[0]?.toLowerCase())
@@ -218,14 +220,15 @@ export const commands = [
 
       if (del) {
         if (!s.aiAllowed.includes(n)) return ctx.reply(`${n} is not on the AI auto-reply list.`)
-        s.aiAllowed = s.aiAllowed.filter((x) => x !== n); ctx.db.save()
+        s.aiAllowed = s.aiAllowed.filter((x) => x !== n); mainDb.save()
         return ctx.reply(`🗑️ ${n} can no longer switch AI auto-reply on.`)
       }
       if (s.aiAllowed.includes(n)) return ctx.reply(`${n} is already approved for AI auto-reply.`)
-      s.aiAllowed.push(n); ctx.db.save()
+      s.aiAllowed.push(n); mainDb.save()
       return ctx.reply([
         `✅ ${n} can now switch AI auto-reply on.`,
-        'In a group they still need to be a group admin. In their private chat they can switch it on themselves.',
+        `If ${config.BOT_NAME} runs on their number: they open their own chat (message yourself) and send ${p}autoreply on. ${config.AI_NAME} then answers every private message they receive.`,
+        `Otherwise: they send ${p}autoreply on in their private chat with this bot.`,
       ].join('\n'))
     },
   },
