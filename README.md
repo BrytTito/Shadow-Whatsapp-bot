@@ -8,7 +8,7 @@ Every line is readable, and it only talks to WhatsApp (plus Google Gemini if you
 | Category | Commands |
 |---|---|
 | General | menu / help, ping, alive, owner |
-| Owner | mode, addsudo, delsudo, sudolist, allowai, antidelete (on/chat/off), stats, backup, restore, broadcast, cloud (now / test) |
+| Owner | mode, addsudo, delsudo, sudolist, allowai, antidelete (on/chat/off), stats, backup, restore, broadcast, message, cloud (now / test) |
 | Multi-user | pair, unpair, sessions |
 | System | update (check GitHub), update now (install + restart), reboot |
 | Group | kick, add, promote, demote, tagall, hidetag, close, open, link, revoke, setname, setdesc, ginfo, admins, ban, unban, banlist, ephemeral, pin, unpin, rules, setrules, report, leave |
@@ -198,8 +198,11 @@ back with `DEVICE=web` — everything except view-once still works.
 - `.note address | 12 Main St`, then `.note address` to read it; `.note` lists every note.
 - `.backup` sends a zip of the `data/` folder. Reply to that zip with `.restore` to load it back.
   Shadow restarts itself, so run it with `start-shadow.bat` for the restart to happen.
-- `.broadcast message` (or reply to a photo/video) sends to every group Shadow is in. It only
-  works from the number in `OWNER_NUMBER`, and it pauses between groups.
+- `.broadcast message` (or reply to a photo/video) sends to every group Shadow is in. Only the main
+  owner can do this, and it pauses between groups. `.broadcast all | message` does the same.
+- `.broadcast Group Name | message` posts once in that group and quietly notifies every member. It
+  works for admins of that group and the main owner. Private mode and connected-only still apply.
+- `.message text` (or reply to a photo/video) sends a private message to every linked number. Main owner only.
 
 ## AI auto-reply (Tito)
 
@@ -242,7 +245,7 @@ has billing on, set `AI_IMAGE_MODEL` (e.g. `gemini-3.1-flash-image`) to use Gemi
 ## Safety
 
 - Use a spare number. WhatsApp can ban numbers used by unofficial bots, especially for spam.
-- `.broadcast` is owner-only but it is still mass messaging — use it rarely.
+- `.broadcast` to every group is owner-only but it is still mass messaging — use it rarely.
 - Never share your `session` folder or `config.env` — anyone with the session can use that WhatsApp.
 - `vv` (view-once) is owner-only and sends the media to your own chat.
 - View-once media is downloaded and kept in `saved/viewonce/` (with `index.json`) as soon as it

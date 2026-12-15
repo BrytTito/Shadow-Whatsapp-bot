@@ -436,6 +436,52 @@ await test('broadcast is owner-only and sends to groups', async () => {
   assert.match(t, /Broadcast sent to \*1\* group/)
 })
 
+await test('broadcast to one named group: its admins and the owner only', async () => {
+  const OTHER = '120363000000000002@g.us'
+  const old = sock.groupFetchAllParticipating
+  const people = [{ id: '9990002@lid', phoneNumber: ADMIN, admin: 'admin' }, { id: MEMBER_LID, phoneNumber: MEMBER, admin: null }]
+  sock.groupFetchAllParticipating = async () => ({
+    [GROUP]: { id: GROUP, subject: 'Test Group', participants: people },
+    [OTHER]: { id: OTHER, subject: 'Secret Group', participants: people.map((x) => ({ ...x, admin: null })) },
+  })
+  const posts = () => sent.filter((s) => s.content.mentions)
+  try {
+    assert.match(await send('.broadcast test  group | Exam | moved', { from: ADMIN, group: false }), /Sent to \*Test Group\* \(2 members/)
+    assert.deepEqual(posts(), [{ jid: GROUP, content: { text: 'Exam | moved', mentions: ['9990002@lid', MEMBER_LID] } }])
+    await send('.broadcast Test Group | hi', { from: '9990002@lid', alt: ADMIN }); assert.equal(posts().length, 1)
+    assert.match(await send('.broadcast Test Group | hi', { from: MEMBER }), /no group called/); assert.equal(sent.length, 1)
+    assert.match(await send('.broadcast Secret Group | hi', { from: ADMIN }), /no group called/); assert.equal(sent.length, 1)
+    assert.match(await send('.broadcast hi', { from: ADMIN }), /Only the owner/); assert.equal(sent.length, 1)
+    assert.match(await send('.broadcast Tset | hi', { from: OWNER }), /Nothing was sent/); assert.equal(sent.length, 1)
+    assert.match(await send('.broadcast group | hi', { from: OWNER }), /More than one/); assert.equal(sent.length, 1)
+    assert.match(await send('.broadcast Secret Group |', { from: OWNER }), /after the \| sign/); assert.equal(sent.length, 1)
+    await send('.broadcast Secret Group | hi', { from: OWNER }); assert.equal(posts()[0].jid, OTHER)
+    assert.match(await send('.broadcast all | hi', { from: OWNER }), /\*2\* groups/)
+  } finally { sock.groupFetchAllParticipating = old }
+})
+
+await test('message DMs every linked number, main owner only', async () => {
+  const { sessions } = await import('../lib/sessions.js')
+  const before = new Map(sessions)
+  sessions.clear()
+  try {
+    assert.match(await send('.message hi', { from: OWNER }), /No other numbers/)
+    for (const id of ['233500000071', '233500000072', '233500000009']) sessions.set(id, { id, isMain: false, owners: [id], status: 'offline' })
+    assert.match(await send('.message hi', { from: MEMBER }), /Only the owner/); assert.equal(sent.length, 1)
+    assert.match(await send('.message', { from: OWNER }), /Write a message/); assert.equal(sent.length, 1)
+    assert.match(await send('.message Update tonight', { from: OWNER }), /sent to \*2\* of 2/)
+    assert.deepEqual(sent.slice(0, 2).map((s) => s.jid), ['233500000071@s.whatsapp.net', '233500000072@s.whatsapp.net']) // not the sender
+    assert.match(sent[0].content.text, /Message from the Shadow owner\*\n\nUpdate tonight/)
+    // a linked number's own owner may not message everyone, or broadcast to every group
+    const linked = { ...sock, shadow: { id: '233500000071', isMain: false, owners: ['233500000071'], db: { settings: () => ({}), group: () => ({}), save() {} } } }
+    for (const cmd of ['.message hi', '.broadcast hi']) {
+      sent = []
+      await handleMessage(linked, msg(cmd, { fromMe: true }))
+      assert.equal(sent.length, 1); assert.match(sent[0].content.text, /🔒/)
+    }
+  } finally { sessions.clear(); for (const [k, v] of before) sessions.set(k, v) }
+})
+
 await test('transcribe and summarise ask for a message', async () => {
   assert.match(await send('.transcribe'), /Reply to a voice note/)
   assert.match(await send('.summarise'), /Reply to the long message/)

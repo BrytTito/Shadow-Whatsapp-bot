@@ -4,10 +4,10 @@ import os from 'node:os'
 import path from 'node:path'
 import AdmZip from 'adm-zip'
 import config from '../config.js'
-import { findParticipant, digits } from '../lib/context.js'
+import { findParticipant, digits, idsOf } from '../lib/context.js'
 import { commandList, stats } from '../lib/handler.js'
 import mainDb, { discardAll } from '../lib/db.js'
-import { sessions } from '../lib/sessions.js'
+import { sessions, registered } from '../lib/sessions.js'
 import { remember as rememberDeleted, cloudFirst as deletedCloudFirst } from '../lib/deleted.js'
 import { cloudEnabled } from '../lib/cloud.js'
 
@@ -43,14 +43,14 @@ const MEDIA = {
   documentMessage: 'document', stickerMessage: 'sticker',
 }
 
-// what to send for .broadcast: the typed text, or the media being replied to
-async function broadcastContent(ctx) {
+// what to send for .broadcast / .message: the typed text, or the media being replied to
+async function broadcastContent(ctx, text = ctx.text) {
   const which = ctx.quoted?.type && MEDIA[ctx.quoted.type] ? 'quoted' : MEDIA[ctx.type] ? 'self' : null
-  if (!which) return ctx.text ? { text: ctx.text } : null
+  if (!which) return text ? { text } : null
   const type = which === 'quoted' ? ctx.quoted.type : ctx.type
   const node = which === 'quoted' ? ctx.quoted.message[type] : ctx.message[type]
   const buf = await ctx.download(which)
-  const caption = ctx.text || undefined
+  const caption = text || undefined
   switch (MEDIA[type]) {
     case 'image': return { image: buf, caption }
     case 'video': return { video: buf, caption }
@@ -58,6 +58,42 @@ async function broadcastContent(ctx) {
     case 'document': return { document: buf, mimetype: node?.mimetype || 'application/octet-stream', fileName: node?.fileName || 'file', caption }
     default: return { sticker: buf }
   }
+}
+
+// the real owner: OWNER_NUMBER, or the main account itself. Not sudo, and not a linked number's owner.
+const isTopOwner = (ctx) => config.OWNER_NUMBER.includes(ctx.senderNumber) || (ctx.fromMe && ctx.shadow.isMain)
+const pause = () => new Promise((r) => setTimeout(r, 1200)) // go easy on WhatsApp
+
+const simple = (t) => String(t || '').normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim()
+
+// .broadcast Group Name | message: one post in that group that quietly notifies every member
+async function broadcastToGroup(ctx, name, text) {
+  const p = config.PREFIX
+  if (!simple(name)) return ctx.reply(`Write the group name first: ${p}broadcast Group Name | message`)
+  const all = Object.values(await ctx.sock.groupFetchAllParticipating())
+  const ids = [...ctx.senderIds, ctx.senderNumber && `${ctx.senderNumber}@s.whatsapp.net`]
+  // only groups this person may post to, so nobody can discover Shadow's other groups
+  const allowed = all.filter((g) => isTopOwner(ctx) || findParticipant({ participants: g.participants || [] }, ids)?.admin)
+  let found = allowed.filter((g) => simple(g.subject) === simple(name))
+  if (!found.length) found = allowed.filter((g) => simple(g.subject).includes(simple(name)))
+  if (!found.length) {
+    return ctx.reply(isTopOwner(ctx)
+      ? `❌ I am not in a group called "${name}". Nothing was sent.\nFor every group, use ${p}broadcast all | message`
+      : `❌ I found no group called "${name}" where you are an admin. Nothing was sent.`)
+  }
+  if (found.length > 1) {
+    return ctx.reply(`❌ More than one group matches "${name}". Nothing was sent. Use the full name:\n${found.map((g) => `• ${g.subject}`).join('\n')}`)
+  }
+  const content = await broadcastContent(ctx, text)
+  if (!content) return ctx.reply(`Write the message after the | sign: ${p}broadcast ${found[0].subject} | message`)
+  const [g] = found
+  const mentions = (g.participants || []).map((m) => idsOf(m)[0]).filter(Boolean)
+  try {
+    await ctx.sock.sendMessage(g.id, { ...content, mentions })
+  } catch (e) {
+    return ctx.reply(`❌ Could not post in *${g.subject}*: ${e.message}`)
+  }
+  return ctx.reply(`✅ Sent to *${g.subject}* (${mentions.length} members notified).`)
 }
 
 // ---------- anti-delete ----------
@@ -307,12 +343,17 @@ export const commands = [
     },
   },
   {
-    name: 'broadcast', aliases: ['bc'], usage: 'message', desc: 'Send a message to every group (owner number only)', ...O,
+    name: 'broadcast', aliases: ['bc'], usage: '[group name |] message', short: 'Message one group, or all groups',
+    desc: 'Group admins: post to one group by name and notify everyone in it. Owner: leave out the name to send to every group', category: 'owner',
     async run(ctx) {
-      if (!ctx.fromMe && !config.OWNER_NUMBER.includes(ctx.senderNumber)) {
-        return ctx.reply('🔒 Broadcast is limited to the owner number in config.env.')
+      const bar = ctx.text.indexOf('|')
+      const name = bar < 0 ? '' : ctx.text.slice(0, bar).trim()
+      const text = ctx.text.slice(bar + 1).trim()
+      if (bar >= 0 && simple(name) !== 'all') return broadcastToGroup(ctx, name, text)
+      if (!isTopOwner(ctx)) {
+        return ctx.reply(`🔒 Only the owner can send to every group.\nGroup admins: ${config.PREFIX}broadcast Group Name | message`)
       }
-      const content = await broadcastContent(ctx)
+      const content = await broadcastContent(ctx, text)
       if (!content) return ctx.reply(`Write a message, or reply to a photo/video/voice note: ${config.PREFIX}broadcast Hello everyone`)
       const all = await ctx.sock.groupFetchAllParticipating().catch(() => ({}))
       const groups = Object.keys(all || {}).filter((j) => j.endsWith('@g.us'))
@@ -326,9 +367,35 @@ export const commands = [
           await ctx.sock.sendMessage(groups[i], content)
           ok++
         } catch { failed++ }
-        if (i < groups.length - 1) await new Promise((r) => setTimeout(r, 1200)) // go easy on WhatsApp
+        if (i < groups.length - 1) await pause()
       }
       return ctx.reply(`✅ Broadcast sent to *${ok}* group${ok === 1 ? '' : 's'}.${failed ? `\n⚠️ ${failed} failed.` : ''}`)
+    },
+  },
+  {
+    name: 'message', aliases: ['msg'], usage: 'message', short: 'DM every linked number', desc: 'Send a private message to every number linked to Shadow (owner number only)', ...O,
+    async run(ctx) {
+      if (!isTopOwner(ctx)) return ctx.reply('🔒 Only the main owner can message the linked numbers.')
+      const own = (ctx.sock.user?.id || '').split('@')[0].split(':')[0]
+      // the list on disk too, so a number that is offline right now still gets it
+      const linked = new Set([...registered().map((r) => r.id), ...[...sessions.values()].filter((x) => !x.isMain).map((x) => x.id)])
+      linked.delete(own)
+      linked.delete(ctx.senderNumber)
+      if (!linked.size) return ctx.reply(`No other numbers are linked yet. Use ${config.PREFIX}pair to add one.`)
+      const content = await broadcastContent(ctx)
+      if (!content) return ctx.reply(`Write a message, or reply to a photo/video/voice note: ${config.PREFIX}message Hello everyone`)
+      const label = '📩 *Message from the Shadow owner*'
+      if (content.text) content.text = `${label}\n\n${content.text}`
+      else if (content.image || content.video || content.document) content.caption = content.caption ? `${label}\n\n${content.caption}` : label
+
+      const failed = []
+      const list = [...linked]
+      for (let i = 0; i < list.length; i++) {
+        try { await ctx.sock.sendMessage(`${list[i]}@s.whatsapp.net`, content) } catch { failed.push(list[i]) }
+        if (i < list.length - 1) await pause()
+      }
+      const ok = list.length - failed.length
+      return ctx.reply(`${ok ? '✅' : '❌'} Message sent to *${ok}* of ${list.length} linked number${list.length === 1 ? '' : 's'}.${failed.length ? `\n⚠️ Failed: ${failed.join(', ')}` : ''}`)
     },
   },
 ]
