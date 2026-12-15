@@ -57,7 +57,14 @@ export default {
   LOG_MAX_MB: Number(process.env.LOG_MAX_MB || 5),
   // cloud archive (rclone). Example: CLOUD_REMOTE=gdrive:Shadow
   // Empty = off: everything stays on this computer.
-  CLOUD_REMOTE: (process.env.CLOUD_REMOTE || '').trim(),
+  // Mega login for hosts where rclone was never set up by hand (Bot-Hosting and other
+  // Linux panels). With both filled in, Shadow logs rclone in to Mega by itself and
+  // CLOUD_REMOTE defaults to mega:Shadow. Turn two-factor OFF on the Mega account.
+  MEGA_EMAIL: (process.env.MEGA_EMAIL || '').trim(),
+  MEGA_PASSWORD: process.env.MEGA_PASSWORD || '',
+  CLOUD_REMOTE: (process.env.CLOUD_REMOTE || (process.env.MEGA_EMAIL && process.env.MEGA_PASSWORD ? 'mega:Shadow' : '')).trim(),
+  // download rclone automatically on Linux/macOS when cloud is on but rclone is missing
+  RCLONE_AUTO_INSTALL: (process.env.RCLONE_AUTO_INSTALL || 'on').toLowerCase() !== 'off',
   // keep local copies this many days after a verified cloud upload (0 = move immediately)
   CLOUD_KEEP_DAYS: Math.max(0, Number(process.env.CLOUD_KEEP_DAYS ?? 7) || 0),
 }

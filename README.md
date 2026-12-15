@@ -108,6 +108,16 @@ stores it scrambled in `%APPDATA%\rclone\rclone.conf`, and checks the connection
 finishes. The rclone program, that login file and `config.env` are never part of this
 repository — only the small setup script is.
 
+**Hosting panel (Bot-Hosting etc.)?** No rclone setup needed: add `MEGA_EMAIL` and
+`MEGA_PASSWORD` to the panel's environment variables (two-factor OFF on the Mega account) and
+restart. Shadow downloads rclone itself into `tools/bin/` and logs in to Mega; `CLOUD_REMOTE`
+defaults to `mega:Shadow`.
+
+Upload first, send second: auto view-once, `.vv` and antidelete wait until the media is in the
+cloud before sending it (up to 2 minutes; if the cloud is down it is still sent and the caption
+says so). `.storage` lists the cloud archive too, so it also sends files uploaded from another
+computer; `.storage all` sends everything.
+
 Commands: `.cloud` shows the state, `.cloud now` uploads everything immediately and `.cloud test`
 checks the login. Files land in `<remote>:Shadow/viewonce/<account>/` and
 `<remote>:Shadow/deleted/<account>/`, with the message details kept in the local `index.json`.

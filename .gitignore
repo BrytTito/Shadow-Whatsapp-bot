@@ -7,3 +7,5 @@ saved/
 config.env
 *.log
 media/menu.*
+tools/bin/
+tools/rclone-download.zip

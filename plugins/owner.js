@@ -8,7 +8,8 @@ import { findParticipant, digits } from '../lib/context.js'
 import { commandList, stats } from '../lib/handler.js'
 import { discardAll } from '../lib/db.js'
 import { sessions } from '../lib/sessions.js'
-import { remember as rememberDeleted } from '../lib/deleted.js'
+import { remember as rememberDeleted, cloudFirst as deletedCloudFirst } from '../lib/deleted.js'
+import { cloudEnabled } from '../lib/cloud.js'
 
 const O = { category: 'owner', owner: true }
 
@@ -70,8 +71,9 @@ export async function watch(ctx) {
     const where = ctx.isGroup ? (await ctx.meta())?.subject || 'a group' : 'a private chat'
     // Keep a copy of whatever was deleted — text and media — even when forwarding is off.
     // This is what `.storage` sends back and what the cloud archive uploads.
+    let kept = null
     try {
-      rememberDeleted(ctx.sock, original, {
+      kept = rememberDeleted(ctx.sock, original, {
         account: ctx.shadow.id,
         chat: ctx.chat,
         group: ctx.isGroup ? where : '',
@@ -87,8 +89,14 @@ export async function watch(ctx) {
     const ownerNum = ctx.shadow.isMain ? config.OWNER_NUMBER[0] : ctx.shadow.owners[0]
     const to = mode === 'chat' ? ctx.chat : ownerNum + '@s.whatsapp.net'
     if (mode !== 'chat' && !ownerNum) return true
+    // media goes to the cloud archive first, then to the owner
+    let cloudLine = ''
+    if (kept?.kind === 'media' && cloudEnabled()) {
+      const cloud = await deletedCloudFirst(kept)
+      cloudLine = cloud ? `\n☁️ Cloud: ${cloud}` : '\n⚠️ Cloud upload failed (kept on the server)'
+    }
     await ctx.sock.sendMessage(to, {
-      text: `🗑️ *Deleted message*\n👤 ${who}\n💬 ${where}\n🕒 ${time}`,
+      text: `🗑️ *Deleted message*\n👤 ${who}\n💬 ${where}\n🕒 ${time}${cloudLine}`,
       mentions: [whoJid],
     })
     await ctx.sock.sendMessage(to, { forward: original }).catch(() => {})

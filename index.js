@@ -7,6 +7,7 @@ import config from './config.js'
 import { loadPlugins } from './lib/handler.js'
 import { startAll, sessions, registered } from './lib/sessions.js'
 import { startReminders } from './lib/reminders.js'
+import { ensureRclone } from './lib/cloud.js'
 import { runCleanup, relieveDiskPressure, emergencyCleanup, rotateLog, freeMB } from './lib/cleanup.js'
 
 const started = Date.now()
@@ -49,6 +50,9 @@ await cleanup('startup')
 if ((freeMB() ?? Infinity) < config.CACHE_MIN_FREE_MB) {
   await relieveDiskPressure({ activeIds: activeIds(), keepIds: keepIds(), headroomMB: 200 }).catch(() => {})
 }
+
+// cloud archive on a hosting panel: fetch rclone if it is missing (no-op otherwise)
+await ensureRclone().catch((e) => console.error('[cloud] setup failed:', e.message))
 
 // small web page so hosts see the bot as alive (and uptime monitors can ping it)
 if (config.PORT) {

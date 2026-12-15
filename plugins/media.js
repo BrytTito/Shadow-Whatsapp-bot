@@ -1,8 +1,47 @@
 // Stickers and media tools.
 import config from '../config.js'
 import { imageToSticker, videoToSticker, stickerToImage, addExif } from '../lib/sticker.js'
-import { capture, get, ensureMedia, resend, contentOf, hasMedia, allSaved } from '../lib/viewonce.js'
+import { capture, get, ensureMedia, resend, contentOf, hasMedia, allSaved, cloudFirst, whereLine } from '../lib/viewonce.js'
 import { allDeleted, ensureDeletedMedia, contentOf as deletedContentOf } from '../lib/deleted.js'
+import { cloudEnabled, listTree, remotePath, downloadBuffer } from '../lib/cloud.js'
+
+// ---------- cloud-only items for .storage ----------
+
+const TYPE_BY_EXT = {
+  jpg: 'imageMessage', jpeg: 'imageMessage', png: 'imageMessage',
+  mp4: 'videoMessage', mov: 'videoMessage', '3gp': 'videoMessage',
+  ogg: 'audioMessage', opus: 'audioMessage', mp3: 'audioMessage', m4a: 'audioMessage', aac: 'audioMessage',
+  webp: 'stickerMessage',
+}
+
+/**
+ * Files in the cloud archive that this server's index does not know about (uploaded by
+ * another computer, or kept after the local index was lost). Names look like
+ * "<account>/<timestamp>_<sender>.<ext>", which is all .storage needs to send them.
+ */
+async function cloudOnly(source, known) {
+  const list = await listTree(source === 'vv' ? 'viewonce' : 'deleted')
+  if (!list) return { items: [], ok: false }
+  const items = []
+  for (const f of list) {
+    const cloud = remotePath(source === 'vv' ? 'viewonce' : 'deleted', f.Path)
+    if (known.has(cloud) || /(^|\/)index\.json$/.test(f.Path)) continue
+    const parts = f.Path.split('/')
+    const name = parts.pop()
+    const ext = (name.split('.').pop() || '').toLowerCase()
+    let type = TYPE_BY_EXT[ext] || 'documentMessage'
+    if (source === 'vv' && type === 'stickerMessage') type = 'imageMessage'
+    const m = name.match(/^(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})(?:-(\d{3}))?_([^.]+)\./)
+    const at = m ? Date.parse(`${m[1]}T${m[2]}:${m[3]}:${m[4]}.${m[5] || '000'}Z`) : Date.parse(f.ModTime) || 0
+    items.push({
+      id: `cloud:${cloud}`, source, cloud, type, at,
+      kind: 'media', account: parts[0] || 'main', from: m ? m[6] : 'unknown',
+      fileName: name, mimetype: type === 'audioMessage' && ext === 'ogg' ? 'audio/ogg; codecs=opus' : '',
+      ptt: type === 'audioMessage' ? ext === 'ogg' : undefined, remoteOnly: true,
+    })
+  }
+  return { items, ok: true }
+}
 
 // View-once: catch the media as it arrives, save it, and reuse it for `.vv`/antivv.
 // All the storage lives in lib/viewonce.js so it survives restarts.
@@ -101,7 +140,8 @@ export const commands = [
           : 'Since Nov 2026 WhatsApp withholds view-once media from web-style linked devices.\nFix: add DEVICE=android to config.env, delete the session folder and link again (experimental — WhatsApp Business numbers may refuse).'
         return ctx.reply(`😕 No view-once media on this device.\n${advice}`)
       }
-      const caption = `👀 View-once${picked.caption ? `: ${picked.caption}` : ''}${picked.file ? `\n💾 Saved: ${picked.file}` : ''}`
+      await cloudFirst(picked) // keep the cloud copy before showing it to anyone
+      const caption = `👀 View-once${picked.caption ? `: ${picked.caption}` : ''}${whereLine(picked)}`
       // send to whoever asked, in their private chat (not the group)
       const to = ctx.fromMe ? ctx.sock.user.id.split(':')[0] + '@s.whatsapp.net'
         : ctx.senderNumber ? ctx.senderNumber + '@s.whatsapp.net' : ctx.sender
@@ -124,14 +164,15 @@ export const commands = [
     // Owner only: everything Shadow has kept — view-once media and deleted messages —
     // across all chats and linked numbers. Always sent privately to whoever asked.
     name: 'storage', aliases: ['vault', 'vvstorage'], ...M, owner: true,
-    usage: '[vv|deleted] [count]',
+    usage: '[vv|deleted] [count|all]',
     short: 'Send saved view-once + deleted media to you privately',
-    desc: 'Owner only: every view-once photo/video and deleted message Shadow kept, across all chats and linked numbers, sent to you privately. Add "vv" or "deleted" to pick one kind, and a number to send only that many (max 100)',
+    desc: 'Owner only: every view-once photo/video and deleted message Shadow kept, across all chats and linked numbers, sent to you privately. Add "vv" or "deleted" to pick one kind, a number to send only that many (max 100), or "all" for everything. Includes everything in the cloud archive',
     async run(ctx) {
       const words = ctx.args.map((a) => String(a).toLowerCase())
       const only = words.find((a) => ['vv', 'viewonce', 'deleted', 'deletes'].includes(a))
       const asked = Number(words.find((a) => /^\d+$/.test(a)))
-      const LIMIT = Number.isFinite(asked) && asked > 0 ? Math.min(100, Math.floor(asked)) : 50
+      const everything = words.includes('all')
+      const LIMIT = everything ? Infinity : Number.isFinite(asked) && asked > 0 ? Math.min(100, Math.floor(asked)) : 50
 
       const vv = only === 'deleted' || only === 'deletes'
         ? []
@@ -139,6 +180,22 @@ export const commands = [
       const del = only === 'vv' || only === 'viewonce'
         ? []
         : allDeleted().map((e) => ({ ...e, source: 'deleted' }))
+      // add everything uploaded to the cloud archive, not only what this server's index lists
+      let cloudNote = ''
+      if (cloudEnabled()) {
+        await ctx.react('⏳')
+        const known = new Set([...vv, ...del].map((e) => e.cloud).filter(Boolean))
+        if (only !== 'deleted' && only !== 'deletes') {
+          const r = await cloudOnly('vv', known)
+          vv.push(...r.items)
+          if (!r.ok) cloudNote = '\n⚠️ Could not read the cloud archive, showing this server only.'
+        }
+        if (only !== 'vv' && only !== 'viewonce') {
+          const r = await cloudOnly('deleted', known)
+          del.push(...r.items)
+          if (!r.ok) cloudNote = '\n⚠️ Could not read the cloud archive, showing this server only.'
+        }
+      }
       const all = [...vv, ...del].sort((a, b) => (b.at || 0) - (a.at || 0))
       if (!all.length) {
         const what = only === 'vv' || only === 'viewonce' ? 'view-once media'
@@ -146,7 +203,7 @@ export const commands = [
         return ctx.reply(`🗄️ No ${what} saved yet.`)
       }
 
-      const batch = all.slice(0, LIMIT)
+      const batch = Number.isFinite(LIMIT) ? all.slice(0, LIMIT) : all
       const k = all.reduce((m, e) => {
         const key = e.source === 'deleted' && e.kind === 'text' ? 'text' : e.type
         m[key] = (m[key] || 0) + 1
@@ -165,8 +222,9 @@ export const commands = [
       ].filter(Boolean).join('  ')
       await ctx.reply(
         `🗄️ *Shadow storage*\n👀 view-once: *${vv.length}*  🗑️ deleted: *${del.length}*` +
-        (counts ? `\n${counts}` : '') +
-        (all.length > LIMIT ? `\nSending the ${LIMIT} most recent to you privately…` : '\nSending them to you privately…'))
+        (counts ? `\n${counts}` : '') + cloudNote +
+        (cloudEnabled() ? `\n☁️ ${all.filter((e) => e.cloud).length} in the cloud` : '') +
+        (all.length > batch.length ? `\nSending the ${batch.length} most recent to you privately (${config.PREFIX}storage all for everything)…` : '\nSending them to you privately…'))
 
       let sent = 0, missing = 0, failed = 0, streak = 0
       for (const e of batch) {
@@ -189,7 +247,8 @@ export const commands = [
           await new Promise((r) => setTimeout(r, 600))
           continue
         }
-        const buf = await (deleted ? ensureDeletedMedia(e) : ensureMedia(ctx.sock, e)).catch(() => null)
+        const buf = await (e.remoteOnly ? downloadBuffer(e.cloud)
+          : deleted ? ensureDeletedMedia(e) : ensureMedia(ctx.sock, e)).catch(() => null)
         if (!buf?.length) { missing++; continue }
         const cap = `${deleted ? '🗑️ Deleted' : '👀 View-once'}\n👤 ${who}\n💬 ${place}\n🔗 on ${e.account}\n🕒 ${when}` +
           (e.caption ? `\n📝 ${e.caption}` : '')
