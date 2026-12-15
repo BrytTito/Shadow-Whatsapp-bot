@@ -9,6 +9,7 @@ const TMP = path.join(os.tmpdir(), 'shadow-test-data')
 process.env.DATA_FILE = path.join(TMP, 'database.json')
 process.env.SAVED_DIR = path.join(TMP, 'saved') // keep test media out of the real saved/ folder
 process.env.OWNER_NUMBER = '233500000009'
+process.env.CLOUD_REMOTE = '' // tests stay offline even when the real config.env has a cloud remote
 process.env.PREFIX = '.'
 process.env.GEMINI_API_KEY = '' // tests must never call the AI service
 fs.rmSync(TMP, { recursive: true, force: true })

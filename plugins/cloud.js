@@ -2,8 +2,8 @@
 import fs from 'node:fs'
 import config from '../config.js'
 import { cloudStatus, cloudRetry, rclone, remotePath } from '../lib/cloud.js'
-import { archiveSaved, pendingSaved } from '../lib/viewonce.js'
-import { archiveDeleted, pendingDeleted } from '../lib/deleted.js'
+import { archiveSaved, pendingSaved, allSaved } from '../lib/viewonce.js'
+import { archiveDeleted, pendingDeleted, allDeleted } from '../lib/deleted.js'
 
 const O = { category: 'owner', owner: true }
 const MB = 1024 * 1024
@@ -28,12 +28,14 @@ export const commands = [
         if (!s.binary) return ctx.reply('☁️ rclone is not installed. Install it (or set RCLONE_PATH in config.env) and try again.')
         cloudRetry()
         await ctx.reply(`🧪 Testing ${config.CLOUD_REMOTE}…`)
-        const r = await rclone(['lsd', remotePath(), '--max-depth', '1'], { timeout: 60_000 })
+        const r = await rclone(['lsf', remotePath(), '--dirs-only'], { timeout: 60_000 })
         if (!r.ok) {
           return ctx.reply(`❌ ${config.CLOUD_REMOTE} is not reachable.\n${line(r.err || r.code)}\n\n` +
-            'If the login expired, run "rclone config reconnect gdrive:" on this computer.')
+            'If the login stopped working, run the Mega setup file again (setup-mega.cmd in ShadowTools).')
         }
-        return ctx.reply(`✅ ${config.CLOUD_REMOTE} works.\n${r.text.trim() || '(no folders yet — Shadow will create them on the first upload)'}`)
+        const folders = r.text.split('\n').map((s) => s.trim()).filter(Boolean).slice(0, 10)
+        return ctx.reply(`✅ ${config.CLOUD_REMOTE} works.` +
+          (folders.length ? `\nFolders: ${folders.join(', ')}` : '\nShadow will create its folders on the first upload.'))
       }
 
       if (sub === 'now' || sub === 'sync' || sub === 'upload') {
@@ -58,10 +60,10 @@ export const commands = [
       }
 
       // status
-      const vv = pendingSaved()
-      const del = pendingDeleted()
-      const savedTotal = allBytes()
-      const waiting = vv.length + del.length
+      const vv = allSaved()
+      const del = allDeleted()
+      const waiting = pendingSaved().length + pendingDeleted().length
+      const onDisk = [...vv, ...del].reduce((n, e) => n + (e.file ? sizeOf(e.file) : 0), 0)
       const head = s.enabled
         ? `✅ On — \`${s.remote}\``
         : config.CLOUD_REMOTE ? '❌ Off — rclone is not installed' : '❌ Off — CLOUD_REMOTE is empty'
@@ -70,28 +72,18 @@ export const commands = [
         head,
         s.binary ? `rclone: ${s.binary}` : 'rclone: not found',
         `Local copies: kept ${config.CLOUD_KEEP_DAYS} day${config.CLOUD_KEEP_DAYS === 1 ? '' : 's'} after upload`,
-        `Waiting to upload: *${waiting}* (👀 ${vv.length} view-once, 🗑️ ${del.length} deleted)`,
+        `Waiting to upload: *${waiting}*`,
         `Last upload: ${when(s.lastSuccess)}`,
       ]
       if (s.pausedMs > 0) t.push(`⏸️ Uploads paused for ${minutes(s.pausedMs)} more min after: ${s.lastError}`)
       t.push(
         '',
-        `🗄️ Saved now: ${vv.length} file(s)` + (savedTotal ? ` (${humanSize(savedTotal)} on this computer)` : ''),
+        `🗄️ Saved: 👀 ${vv.length} view-once, 🗑️ ${del.length} deleted`,
+        `💾 On this computer: ${humanSize(onDisk)}`,
         `Commands: ${config.PREFIX}cloud now — upload everything now`,
-        `${config.PREFIX}cloud test — check Google Drive`,
+        `${config.PREFIX}cloud test — check the cloud login`,
       )
       return ctx.reply(t.filter((x) => x !== null).join('\n'))
     },
   },
 ]
-
-// bytes currently held for view-once + deleted media (0 when nothing is saved)
-function allBytes() {
-  let total = 0
-  for (const list of [pendingSaved(), pendingDeleted()]) {
-    for (const e of list) {
-      try { total += sizeOf(e.file) } catch {}
-    }
-  }
-  return total
-}
