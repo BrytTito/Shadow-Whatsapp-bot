@@ -118,7 +118,7 @@ which does not fit on small hosts); `CLOUD_REMOTE` defaults to `mega:Shadow`.
 Upload first, send second: auto view-once, `.vv` and antidelete wait until the media is in the
 cloud before sending it (up to 2 minutes; if the cloud is down it is still sent and the caption
 says so). `.storage` lists the cloud archive too, so it also sends files uploaded from another
-computer; `.storage all` sends everything. `.storage clear` permanently wipes the WHOLE Mega account (every file and folder, not only
+computer. It is for view-once media only: `.storage all` sends all of it, `.storage deleted` sends deleted messages instead. `.storage clear` permanently wipes the WHOLE Mega account (every file and folder, not only
 Shadow's, Rubbish Bin included) and the saved media on the server (deleted text messages are kept); it asks you to send `.storage clear confirm`
 within a minute first.
 
@@ -234,6 +234,18 @@ The names come from `AI_GATEKEEPER` and `AI_NAME` in `config.env`.
 Safety limits: one reply per chat every 5 seconds, no parallel calls in the same chat, links are
 left to `antilink`, and fixed filters win. It needs `GEMINI_API_KEY`; without a key it stays quiet.
 
+## Downloads
+
+Reply to a message that has a link with `.download` (or type `.download <link>`) to get its video or
+photos: YouTube, TikTok, Instagram, Facebook, Snapchat, X, Threads, Pinterest, Reddit and more.
+
+- Videos use [yt-dlp](https://github.com/yt-dlp/yt-dlp). Shadow installs the official release in `tools/bin`
+  the first time and updates it weekly. Photos are read from the post's public page.
+- Files go to the cloud folder `downloads/` first (when the cloud is on), then to the chat, and are then
+  deleted from the server. They are not part of `.storage`.
+- Private posts and posts that need a login do not work. YouTube and Instagram often block hosting servers.
+- `DOWNLOAD_MAX_MB` sets the size limit (40 by default). Only download what you are allowed to use.
+
 ## Image generation
 
 `.imagine a lion wearing sunglasses` makes a picture and sends it back, for free.
@@ -261,6 +273,6 @@ has billing on, set `AI_IMAGE_MODEL` (e.g. `gemini-3.1-flash-image`) to use Gemi
   arrives, so `vv` still works after a restart or once the original download link expires.
   It is deleted automatically by the rules above; delete that folder to clear the copies now.
 - Messages someone deletes for everyone are kept in `saved/deleted/` (text in `index.json`,
-  media as files) and can be sent back with `.storage deleted`. `.storage` sends everything,
+  media as files) and can be sent back with `.storage deleted`. Both go
   always to your own chat, never into the group it was run in. Deleted-message copies also follow
   the cleanup/cloud rules.

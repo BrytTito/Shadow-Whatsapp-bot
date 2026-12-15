@@ -32,6 +32,8 @@ export default {
   // .imagine uses free picture services by default. Google has no free image models, so only
   // set this (e.g. gemini-3.1-flash-image) if your Gemini key has billing turned on.
   AI_IMAGE_MODEL: process.env.AI_IMAGE_MODEL || '',
+  // biggest file .download will fetch, in MB
+  DOWNLOAD_MAX_MB: Math.min(100, Math.max(1, Number(process.env.DOWNLOAD_MAX_MB) || 40)),
   // free Cloudflare account for .imagine (dash.cloudflare.com > Workers AI > Use REST API)
   CLOUDFLARE_ACCOUNT_ID: (process.env.CLOUDFLARE_ACCOUNT_ID || '').trim(),
   CLOUDFLARE_API_TOKEN: (process.env.CLOUDFLARE_API_TOKEN || '').trim(),

@@ -225,16 +225,17 @@ export const commands = [
     },
   },
   {
-    // Owner only: everything Shadow has kept — view-once media and deleted messages —
+    // Owner only: the view-once media Shadow has kept (deleted messages with `.storage deleted`),
     // across all chats and linked numbers. Always sent privately to whoever asked.
     name: 'storage', aliases: ['vault', 'vvstorage'], ...M, owner: true,
-    usage: '[vv|deleted] [count|all] | clear',
-    short: 'Send saved view-once + deleted media to you privately',
-    desc: 'Owner only: every view-once photo/video and deleted message Shadow kept, across all chats and linked numbers, sent to you privately. Add "vv" or "deleted" to pick one kind, a number to send only that many (max 100), or "all" for everything. Includes everything in the cloud archive. "clear" permanently deletes EVERYTHING in the Mega account (every file, Rubbish Bin included) plus the saved media on the server (asks to confirm first)',
+    usage: '[count|all] | deleted | clear',
+    short: 'Send saved view-once media to you privately',
+    desc: 'Owner only: every view-once photo/video Shadow kept, across all chats and linked numbers, sent to you privately. "deleted" sends deleted messages instead. Add a number to send only that many (max 100), or "all" for everything. Includes everything in the cloud archive. "clear" permanently deletes EVERYTHING in the Mega account (every file, Rubbish Bin included) plus the saved media on the server (asks to confirm first)',
     async run(ctx) {
       const words = ctx.args.map((a) => String(a).toLowerCase())
       if (words[0] === 'clear') return clearStorage(ctx, words[1] === 'confirm')
-      const only = words.find((a) => ['vv', 'viewonce', 'deleted', 'deletes'].includes(a))
+      // view-once only, unless deleted messages are asked for by name
+      const only = words.find((a) => ['vv', 'viewonce', 'deleted', 'deletes'].includes(a)) || 'vv'
       const asked = Number(words.find((a) => /^\d+$/.test(a)))
       const everything = words.includes('all')
       const LIMIT = everything ? Infinity : Number.isFinite(asked) && asked > 0 ? Math.min(100, Math.floor(asked)) : 50
@@ -286,7 +287,7 @@ export const commands = [
         k.text ? `💬 ${k.text}` : '',
       ].filter(Boolean).join('  ')
       await ctx.reply(
-        `🗄️ *Shadow storage*\n👀 view-once: *${vv.length}*  🗑️ deleted: *${del.length}*` +
+        `🗄️ *Shadow storage*\n${only === 'vv' || only === 'viewonce' ? `👀 view-once: *${vv.length}*` : `🗑️ deleted: *${del.length}*`}` +
         (counts ? `\n${counts}` : '') + cloudNote +
         (cloudEnabled() ? `\n☁️ ${all.filter((e) => e.cloud).length} in the cloud` : '') +
         (all.length > batch.length ? `\nSending the ${batch.length} most recent to you privately (${config.PREFIX}storage all for everything)…` : '\nSending them to you privately…'))

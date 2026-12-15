@@ -230,6 +230,9 @@ await test('.storage sends deleted messages privately, never into the group', as
   assert.ok(item && /Deleted message[\s\S]*Test Group[\s\S]*deleted but kept/.test(item.content.text), 'text sent to the owner')
   assert.ok(!sent.some((s) => s.jid === GROUP && s.content.text && /deleted but kept/.test(s.content.text)), 'group never receives it')
 })
+await test('.storage alone is view-once only', async () => {
+  assert.doesNotMatch(await send('.storage', { from: OWNER }), /deleted/i)
+})
 await test('.cloud reports when it is off and refuses to sync', async () => {
   const t = await send('.cloud', { from: OWNER })
   assert.match(t, /Cloud archive/)
@@ -591,6 +594,65 @@ await test('every connected number can use .autosave and .save for itself', asyn
     account.status = 'offline'
     assert.match(await send('.autosave on', { from: ADMIN }), /Only numbers connected/)
   } finally { sessions.delete(id); timing.gap = gap }
+})
+
+await test('download: links, sites and safety', async () => {
+  const { linksIn, siteOf, photosIn } = await import('../lib/download.js')
+  assert.deepEqual(linksIn('see https://vm.tiktok.com/ZM1/, or youtu.be/abc?t=1!'), ['https://vm.tiktok.com/ZM1/', 'https://youtu.be/abc?t=1'])
+  assert.equal(siteOf('https://www.snapchat.com/spotlight/x'), 'Snapchat')
+  for (const bad of ['http://127.0.0.1/x', 'http://169.254.169.254/latest', 'https://tiktok.com.evil.net/a', 'https://eviltiktok.com/a', 'file:///etc/passwd', 'https://tiktok.com@evil.net/a', 'http://youtube.com:8080/a']) assert.equal(siteOf(bad), null, bad)
+  assert.deepEqual(photosIn('<meta property="og:image" content="https://i.x/a.jpg?a=1&amp;b=2">', 'Pinterest'), ['https://i.x/a.jpg?a=1&b=2'])
+  assert.deepEqual(photosIn('<meta property="og:type" content="video.other"><meta property="og:image" content="https://i.x/a.jpg">', 'Facebook'), []) // a thumbnail is not the video
+  const slides = { __DEFAULT_SCOPE__: { 'webapp.video-detail': { itemInfo: { itemStruct: { imagePost: { images: [{ imageURL: { urlList: ['https://p/1'] } }, { imageURL: { urlList: ['https://p/2'] } }] } } } } } }
+  assert.deepEqual(photosIn(`<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">${JSON.stringify(slides)}</script>`, 'TikTok'), ['https://p/1', 'https://p/2'])
+})
+
+if (process.platform !== 'win32') await test('download sends the files, then clears them from the server', async () => {
+  const sharp = (await import('sharp')).default
+  const dir = path.join(TMP, 'saved', 'downloads')
+  // stands in for yt-dlp: what it does depends on the link
+  const fake = path.join(TMP, 'fake-ytdlp')
+  fs.writeFileSync(fake, `#!${process.execPath}
+const fs = require('fs'), a = process.argv, link = a.at(-1), out = a[a.indexOf('-o') + 1].replace('%(autonumber)02d', '01')
+if (process.env.OWNER_NUMBER || process.env.GEMINI_API_KEY !== undefined) { console.error('leaked settings'); process.exit(1) }
+if (a.at(-2) !== '--') process.exit(9)
+if (link.includes('good')) fs.writeFileSync(out.replace('%(ext)s', 'mp4'), 'video')
+else if (link.includes('slow')) { fs.writeFileSync(out.replace('%(ext)s', 'mp4'), Buffer.alloc(41 * 1024 * 1024)) }
+else if (link.includes('yt')) { console.error('ERROR: Sign in to confirm you\u2019re not a bot'); process.exit(1) }
+else { console.error('ERROR: no video in this post'); process.exit(1) }
+`, { mode: 0o755 })
+  process.env.YTDLP_PATH = fake
+  const realFetch = globalThis.fetch
+  const jpg = await sharp({ create: { width: 8, height: 8, channels: 3, background: 'red' } }).png().toBuffer()
+  const asked = []
+  globalThis.fetch = async (u) => {
+    asked.push(String(u))
+    if (u.includes('/pin/inside')) return new Response('', { status: 302, headers: { location: 'http://127.0.0.1/admin' } })
+    if (u.includes('/pin/')) return new Response('<meta property="og:image" content="https://i.pinimg.com/a.png">')
+    if (u.includes('pinimg')) return new Response(jpg)
+    return new Response('', { status: 404 })
+  }
+  // look at the file while it is being sent: it is gone afterwards
+  const seen = []
+  const s2 = { ...sock, async sendMessage(jid, c) { const m = c.video || c.image; if (m) { seen.push({ c, bytes: fs.readFileSync(m.url) }) } return sock.sendMessage(jid, c) } }
+  const go = async (text, opts) => { sent = []; seen.length = 0; await handleMessage(s2, msg(text, opts)); return sent.map((s) => s.content.text || '').join('') }
+  const left = () => (fs.existsSync(dir) ? fs.readdirSync(dir) : [])
+  try {
+    assert.match(await go('.download'), /Reply to a message that has a link/)
+    assert.match(await go('.download http://127.0.0.1/x'), /cannot download from that site/)
+    // the way it is meant to be used: a reply to the link
+    await go('.download', { quoted: { stanzaId: 'x', participant: ADMIN, quotedMessage: { conversation: 'watch https://vm.tiktok.com/good/' } } })
+    assert.equal(seen.length, 1); assert.equal(seen[0].bytes.toString(), 'video'); assert.match(seen[0].c.caption, /TikTok/)
+    assert.deepEqual(left(), [])
+    await go('.dl https://pinterest.com/pin/1')
+    assert.equal((await sharp(seen[0].bytes).metadata()).format, 'jpeg')
+    asked.length = 0
+    assert.match(await go('.dl https://pinterest.com/pin/inside'), /could not get anything/)
+    assert.ok(!asked.some((u) => u.includes('127.0.0.1')), 'never follows a redirect into the host')
+    assert.match(await go('.dl https://youtube.com/yt'), /YouTube is blocking this server/)
+    assert.match(await go('.dl https://youtube.com/slow'), /too big/)
+    assert.deepEqual(left(), [])
+  } finally { globalThis.fetch = realFetch; delete process.env.YTDLP_PATH }
 })
 
 await test('transcribe and summarise ask for a message', async () => {
