@@ -35,7 +35,7 @@ export async function sendMenu(sock, jid, text, opts = {}) {
 // an icon per command category, shown on the menu
 const CAT_ICON = {
   general: '🌟', owner: '👑', system: '⚙️', 'multi-user': '📱',
-  group: '👥', protection: '🛡️', media: '🎞️', tools: '🧰', ai: '🤖', fun: '🎮',
+  status: '👀', group: '👥', protection: '🛡️', media: '🎞️', tools: '🧰', ai: '🤖', fun: '🎮',
 }
 
 // pack command names into rows that stay narrow enough to read on a phone
@@ -53,7 +53,7 @@ function columns(names, width = 30) {
 // the menu text, also sent automatically when Shadow is linked or comes back online
 export function buildMenu({ name = 'User', mode = config.MODE, header = '' } = {}) {
   const p = config.PREFIX
-  const ORDER = ['general', 'owner', 'system', 'multi-user', 'group', 'protection', 'media', 'tools', 'ai', 'fun']
+  const ORDER = ['general', 'owner', 'system', 'multi-user', 'status', 'group', 'protection', 'media', 'tools', 'ai', 'fun']
   const cats = {}
   for (const c of commandList) if (!c.hidden) (cats[c.category] ||= []).push(c)
   const sorted = Object.entries(cats).sort(([a], [b]) => (ORDER.indexOf(a) + 1 || 99) - (ORDER.indexOf(b) + 1 || 99))

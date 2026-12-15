@@ -175,7 +175,7 @@ export const commands = [
     },
   },
   {
-    name: 'autowatch', aliases: ['autoview', 'autoseen'], usage: 'on|off', short: 'Auto-view everyone\'s statuses', desc: 'Automatically view (mark seen) every status update people post', ...O,
+    name: 'autowatch', aliases: ['autoview', 'autoseen'], usage: 'on|off', short: 'Auto-view everyone\'s statuses', desc: 'Automatically view (mark seen) every status update people post', ...O, category: 'status',
     run(ctx) {
       const v = ctx.args[0]?.toLowerCase()
       const cur = !!ctx.db.settings().autowatch
@@ -185,7 +185,7 @@ export const commands = [
     },
   },
   {
-    name: 'autolike', aliases: ['autoreact'], usage: 'on|off | <emoji>', short: 'Auto-like everyone\'s statuses', desc: 'Automatically react to every status update. Optionally set the emoji, e.g. .autolike ❤️', ...O,
+    name: 'autolike', aliases: ['autoreact'], usage: 'on|off | <emoji>', short: 'Auto-like everyone\'s statuses', desc: 'Automatically react to every status update. Optionally set the emoji, e.g. .autolike ❤️', ...O, category: 'status',
     run(ctx) {
       const a = ctx.args[0]?.toLowerCase()
       const s = ctx.db.settings()
@@ -201,7 +201,7 @@ export const commands = [
     },
   },
   {
-    name: 'autosave', aliases: ['savestatus'], usage: 'on|off', short: 'Save everyone\'s statuses to your chat', desc: 'Any connected number: get a private copy of every status people post on your WhatsApp (photos, videos, voice notes and text)', ...O, personal: true,
+    name: 'autosave', aliases: ['savestatus'], usage: 'on|off', short: 'Save everyone\'s statuses to your chat', desc: 'Any connected number: get a private copy of every status people post on your WhatsApp (photos, videos, voice notes and text)', ...O, category: 'status', personal: true,
     run(ctx) {
       const v = ctx.args[0]?.toLowerCase()
       const s = ctx.db.settings()
@@ -357,7 +357,7 @@ export const commands = [
   },
   {
     name: 'broadcast', aliases: ['bc'], usage: '[group name |] message', short: 'Message one group, or all groups',
-    desc: 'Group admins: post to one group by name and notify everyone in it. Owner: leave out the name to send to every group', category: 'owner',
+    desc: 'Group admins: post to one group by name and notify everyone in it. Owner: leave out the name to send to every group', category: 'group',
     async run(ctx) {
       const bar = ctx.text.indexOf('|')
       const name = bar < 0 ? '' : ctx.text.slice(0, bar).trim()

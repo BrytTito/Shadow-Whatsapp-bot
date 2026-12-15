@@ -197,7 +197,7 @@ export const commands = [
   },
   {
     name: 'save', usage: 'number | (reply to media)', short: "Save someone's status, or the media you reply to",
-    desc: "Any connected number: give a number to get the statuses that person has up now, sent to your private chat. Or reply to a photo, video, voice note or document to keep it in saved/", ...T,
+    desc: "Any connected number: give a number to get the statuses that person has up now, sent to your private chat. Or reply to a photo, video, voice note or document to keep it in saved/", category: 'status',
     personal: (ctx) => /\d/.test(ctx.text) && !MEDIA[ctx.quoted?.type] && !MEDIA[ctx.type], // the number form only
     async run(ctx) {
       const which = ctx.quoted?.type && MEDIA[ctx.quoted.type] ? 'quoted' : MEDIA[ctx.type] ? 'self' : null
