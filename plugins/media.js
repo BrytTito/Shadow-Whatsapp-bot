@@ -120,30 +120,50 @@ export const commands = [
     },
   },
   {
-    // hidden, owner + main number only: every view-once Shadow has saved across all chats and linked numbers
-    name: 'storage', aliases: ['vault', 'vvstorage'], ...M, hidden: true, owner: true,
-    desc: 'Owner only: all saved view-once media across every chat and linked number',
+    // Owner only: every view-once Shadow has saved across all chats and linked numbers.
+    // The media is always sent privately to whoever asked, never into a group.
+    name: 'storage', aliases: ['vault', 'vvstorage'], ...M, owner: true,
+    usage: '[count]',
+    short: 'List saved view-once media (sent to you privately)',
+    desc: 'Owner only: all saved view-once media across every chat and linked number, sent to you privately. Add a number to send only that many (max 100)',
     async run(ctx) {
-      if (!ctx.shadow.isMain) return ctx.reply('Run .storage on the main Shadow number.')
       const all = allSaved()
       if (!all.length) return ctx.reply('🗄️ No view-once media saved yet.')
-      const LIMIT = 50
+      const asked = Number(ctx.args[0])
+      const LIMIT = Number.isFinite(asked) && asked > 0 ? Math.min(100, Math.floor(asked)) : 50
       const batch = all.slice(0, LIMIT)
       const k = all.reduce((m, e) => ((m[e.type] = (m[e.type] || 0) + 1), m), {})
+      // always the requester's own chat, so running this in a group never leaks media there
+      const to = ctx.fromMe
+        ? ctx.sock.user.id.split(':')[0] + '@s.whatsapp.net'
+        : ctx.senderNumber ? ctx.senderNumber + '@s.whatsapp.net' : ctx.chat
       await ctx.reply(
         `🗄️ *View-once storage*\nTotal saved: *${all.length}*  (📷 ${k.imageMessage || 0}  🎥 ${k.videoMessage || 0}  🎙️ ${k.audioMessage || 0})\n` +
-        (all.length > LIMIT ? `Sending the ${LIMIT} most recent…` : 'Sending all…'))
-      let sent = 0, gone = 0
+        (all.length > LIMIT ? `Sending the ${LIMIT} most recent to you privately…` : 'Sending them to you privately…'))
+      let sent = 0, missing = 0, failed = 0, streak = 0
       for (const e of batch) {
         const buf = await ensureMedia(ctx.sock, e).catch(() => null)
-        if (!buf) { gone++; continue }
+        if (!buf?.length) { missing++; continue }
         const who = String(e.from || 'unknown').split('@')[0].split(':')[0]
         const when = new Date(e.at || Date.now()).toLocaleString('en-GB', { timeZone: config.TIMEZONE })
         const cap = `👤 ${who}\n🔗 on ${e.account}\n🕒 ${when}${e.caption ? `\n📝 ${e.caption}` : ''}`
-        await ctx.sock.sendMessage(ctx.chat, contentOf(e, buf, cap)).then(() => sent++).catch(() => gone++)
+        try {
+          await ctx.sock.sendMessage(to, contentOf(e, buf, cap))
+          sent++
+          streak = 0
+        } catch {
+          failed++
+          // WhatsApp is likely rate-limiting. Stop instead of hammering it with the rest.
+          if (++streak >= 3) break
+        }
         await new Promise((r) => setTimeout(r, 600))
       }
-      return ctx.reply(`✅ Sent ${sent} item${sent === 1 ? '' : 's'}.${gone ? ` ${gone} could not be recovered.` : ''}`)
+      const left = batch.length - sent - missing - failed
+      const notes = []
+      if (missing) notes.push(`${missing} file${missing === 1 ? ' was' : 's were'} already deleted`)
+      if (failed) notes.push(`${failed} could not be sent`)
+      if (left > 0) notes.push(`${left} left for next time`)
+      return ctx.reply(`✅ Sent ${sent} item${sent === 1 ? '' : 's'} privately.${notes.length ? `\n${notes.join(', ')}.` : ''}`)
     },
   },
 ]
