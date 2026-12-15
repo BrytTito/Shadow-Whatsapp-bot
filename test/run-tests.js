@@ -12,6 +12,8 @@ process.env.OWNER_NUMBER = '233500000009'
 process.env.MEGA_EMAIL = ''
 process.env.CLOUD_REMOTE = '' // tests stay offline even when the real config.env has a cloud remote
 process.env.PREFIX = '.'
+process.env.CLOUDFLARE_ACCOUNT_ID = ''
+process.env.CLOUDFLARE_API_TOKEN = ''
 process.env.GEMINI_API_KEY = '' // tests must never call the AI service
 fs.rmSync(TMP, { recursive: true, force: true })
 
@@ -495,6 +497,102 @@ await test('message DMs every linked number, main owner only', async () => {
   } finally { sessions.clear(); for (const [k, v] of before) sessions.set(k, v) }
 })
 
+await test('autosave sends the owner a copy of each new status', async () => {
+  const { saveStatus, timing } = await import('../lib/status.js')
+  const gap = timing.gap
+  timing.gap = 1
+  const account = { id: 'main', isMain: true, owners: [], db }
+  const status = (id, message, extra = {}) => ({ key: { remoteJid: 'status@broadcast', id, participant: MEMBER_LID, participantAlt: MEMBER, ...extra.key }, pushName: 'Ama', messageTimestamp: extra.at || Math.floor(Date.now() / 1000), message })
+  const photo = { imageMessage: { caption: 'beach day', mimetype: 'image/jpeg', fileLength: 10 } }
+  const ok = async () => Buffer.from('pic')
+  try {
+    assert.match(await send('.autosave on', { from: MEMBER }), /Only numbers connected/)
+    sent = []
+    assert.equal(await saveStatus(sock, account, status('a0', photo), ok), false) // off by default
+    assert.match(await send('.autosave on', { from: OWNER }), /on\*/)
+    sent = []
+    assert.equal(await saveStatus(sock, account, status('a1', photo), ok), true)
+    assert.equal(sent.length, 1); assert.equal(sent[0].jid, OWNER)
+    assert.equal(sent[0].content.image.toString(), 'pic')
+    assert.match(sent[0].content.caption, /Ama · \+233500000003[\s\S]*beach day/)
+    assert.equal(await saveStatus(sock, account, status('a1', photo), ok), false) // delivered twice
+    assert.equal(await saveStatus(sock, account, status('a2', photo, { at: 1700000000 }), ok), false) // old
+    assert.equal(await saveStatus(sock, account, status('a3', photo, { key: { fromMe: true } }), ok), false)
+    assert.equal(await saveStatus(sock, account, status('a4', { protocolMessage: { type: 0 } }), ok), false)
+    assert.equal(sent.length, 1)
+    await saveStatus(sock, account, status('a5', { extendedTextMessage: { text: 'good morning' } }), ok)
+    assert.match(sent[1].content.text, /good morning/)
+    await saveStatus(sock, account, status('a6', { audioMessage: { ptt: true } }), ok)
+    assert.match(sent[2].content.text, /Ama/); assert.equal(sent[3].content.ptt, true)
+    // a failed download still reaches the owner, and does not block the next one
+    await saveStatus(sock, account, status('a7', photo), async () => { throw new Error('gone') })
+    assert.ok(sent[5].content.forward)
+    // a linked number's copies go to that number, not the main owner
+    const mine = { autosave: true }
+    const linked = { id: '233500000071', isMain: false, owners: ['233500000071'], db: { settings: () => mine } }
+    await saveStatus(sock, linked, status('a1', photo), ok)
+    assert.equal(sent.at(-1).jid, '233500000071@s.whatsapp.net')
+    mine.botOff = true
+    assert.equal(await saveStatus(sock, linked, status('a8', photo), ok), false)
+    await send('.autosave off', { from: OWNER })
+    assert.equal(await saveStatus(sock, account, status('a9', photo), ok), false)
+  } finally { timing.gap = gap }
+})
+
+await test('save <number> sends that person\'s current statuses', async () => {
+  const { noteStatus, timing } = await import('../lib/status.js')
+  const gap = timing.gap
+  timing.gap = 1
+  const main = { id: 'main' }
+  const now = Math.floor(Date.now() / 1000)
+  const post = (id, text, who, at = now) => noteStatus(main, { key: { remoteJid: 'status@broadcast', id, ...who }, messageTimestamp: at, message: { conversation: text } })
+  try {
+    assert.match(await send('.save 233500000003', { from: OWNER }), /not seen a status/)
+    post('p2', 'second', { participant: MEMBER }, now - 5)
+    post('p1', 'first', { participant: MEMBER_LID, participantAlt: MEMBER }, now - 50)
+    post('p3', 'other person', { participant: ADMIN })
+    post('p4', 'too old', { participant: MEMBER }, now - 90000)
+    post('p5', 'hidden number', { participant: '777@lid' })
+    post('p6', 'removed', { participant: MEMBER })
+    noteStatus(main, { key: { remoteJid: 'status@broadcast', id: 'r1', participant: MEMBER }, message: { protocolMessage: { type: 0, key: { id: 'p6' } } } })
+    assert.match(await send('.save 233500000003', { from: ADMIN }), /Only numbers connected/); assert.equal(sent.length, 1)
+    assert.match(await send('.save 0500000003', { from: OWNER }), /country code/)
+    assert.match(await send('.save 23350000003', { from: OWNER }), /has 11 digits/); assert.equal(sent.length, 1)
+    assert.match(await send('.save +233 50 000 0003', { from: OWNER }), /Sent 2 to your private chat/)
+    const got = sent.filter((s) => s.jid === OWNER).map((s) => s.content.text)
+    assert.equal(got.length, 2); assert.match(got[0], /first/); assert.match(got[1], /second/)
+    sock.signalRepository = { lidMapping: { getPNForLID: async (l) => (l === '777@lid' ? '233500000055:0@s.whatsapp.net' : null), getLIDForPN: async () => null } }
+    assert.match(await send('.save 233500000055', { from: OWNER }), /Sent 1 to/)
+  } finally { timing.gap = gap; delete sock.signalRepository }
+})
+
+await test('every connected number can use .autosave and .save for itself', async () => {
+  const { sessions } = await import('../lib/sessions.js')
+  const { noteStatus, timing } = await import('../lib/status.js')
+  const { openDb } = await import('../lib/db.js')
+  const gap = timing.gap
+  timing.gap = 1
+  const id = '233500000002' // ADMIN's own linked number
+  const account = { id, isMain: false, owners: [id], status: 'online', db: openDb(path.join(TMP, 'linked-status.json')) }
+  const own = { ...sock, user: { id: id + ':3@s.whatsapp.net' }, shadow: account }
+  const type = async (text) => { sent = []; await handleMessage(own, msg(text, { fromMe: true })) }
+  sessions.set(id, account)
+  try {
+    await type('.autosave on')
+    assert.match(sent[0].content.text, /Auto-save status \*on/)
+    assert.equal(account.db.settings().autosave, true); assert.ok(!db.settings().autosave)
+    noteStatus(account, { key: { remoteJid: 'status@broadcast', id: 'q1', participant: MEMBER }, message: { conversation: 'hello there' } })
+    await type('.save 233500000003')
+    const copy = sent.find((s) => /hello there/.test(s.content.text))
+    assert.equal(copy.jid, ADMIN) // to their own chat, not the main owner's
+    // the main Shadow reads the same group: it stays quiet instead of refusing them
+    assert.equal(await send('.autosave on', { from: ADMIN }), '')
+    assert.equal(await send('.save 233500000003', { from: ADMIN }), '')
+    account.status = 'offline'
+    assert.match(await send('.autosave on', { from: ADMIN }), /Only numbers connected/)
+  } finally { sessions.delete(id); timing.gap = gap }
+})
+
 await test('transcribe and summarise ask for a message', async () => {
   assert.match(await send('.transcribe'), /Reply to a voice note/)
   assert.match(await send('.summarise'), /Reply to the long message/)
@@ -719,18 +817,22 @@ await test('imagine makes pictures for free, with a backup service', async () =>
   const sharp = (await import('sharp')).default
   const png = await sharp({ create: { width: 8, height: 8, channels: 3, background: 'red' } }).png().toBuffer()
   const saved = { key: config.GEMINI_API_KEY, model: config.AI_IMAGE_MODEL, fetch: globalThis.fetch, timing: { ...timing } }
-  Object.assign(timing, { gap: 1, poll: 1, hordeMax: 500 })
+  Object.assign(timing, { poll: 1, hordeMax: 500 })
   config.GEMINI_API_KEY = ''
   config.AI_IMAGE_MODEL = ''
-  let pollOk = true
+  let cfOk = true
+  let cfCall
   let hordeOk = true
   const hosts = []
   const json = (data, status = 200) => new Response(JSON.stringify(data), { status })
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url, opts) => {
     const u = new URL(url)
     hosts.push(u.hostname)
     if (u.hostname === 'generativelanguage.googleapis.com') return json({ error: { message: 'quota' } }, 429)
-    if (u.hostname === 'image.pollinations.ai') return pollOk ? new Response(png) : new Response('busy', { status: 402 })
+    if (u.hostname === 'api.cloudflare.com') {
+      cfCall = { path: u.pathname, auth: opts.headers.authorization, body: JSON.parse(opts.body) }
+      return cfOk ? json({ success: true, result: { image: png.toString('base64') } }) : json({ success: false, errors: [{ code: 4006, message: 'daily free allocation used' }] }, 429)
+    }
     if (!hordeOk) return json({ message: 'down' }, 503)
     if (u.pathname.endsWith('/async')) return json({ id: 'x1' }, 202)
     if (u.pathname.includes('/check/')) return json({ done: true })
@@ -741,21 +843,28 @@ await test('imagine makes pictures for free, with a backup service', async () =>
   try {
     assert.match(await send('.imagine'), /Describe the picture/)
     assert.ok(isJpeg(await picture()), 'works with no Gemini key')
-    assert.deepEqual(hosts, ['image.pollinations.ai'])
-    pollOk = false
+    assert.ok(hosts.every((h) => h === 'aihorde.net'), 'no Cloudflare account: AI Horde only')
+    config.CLOUDFLARE_ACCOUNT_ID = 'acc'
+    config.CLOUDFLARE_API_TOKEN = 'tok'
+    hosts.length = 0
+    assert.ok(isJpeg(await picture()))
+    assert.deepEqual(hosts, ['api.cloudflare.com'])
+    assert.deepEqual(cfCall, { path: '/client/v4/accounts/acc/ai/run/@cf/black-forest-labs/flux-1-schnell', auth: 'Bearer tok', body: { prompt: 'a cat', steps: 4 } })
+    cfOk = false
     assert.ok(isJpeg(await picture()), 'backup service used')
     assert.ok(hosts.includes('aihorde.net'))
     hordeOk = false
     assert.equal(await picture(), undefined)
     assert.ok(sent.some((s) => /could not make that picture/.test(s.content.text || '')))
     // a Gemini model that the key cannot use falls through to the free service
-    pollOk = true
+    cfOk = true
     config.GEMINI_API_KEY = 'k'
     config.AI_IMAGE_MODEL = 'gemini-3-pro-image'
     assert.ok(isJpeg(await picture()))
   } finally {
     config.GEMINI_API_KEY = saved.key
     config.AI_IMAGE_MODEL = saved.model
+    config.CLOUDFLARE_ACCOUNT_ID = config.CLOUDFLARE_API_TOKEN = ''
     Object.assign(timing, saved.timing)
     globalThis.fetch = saved.fetch
   }

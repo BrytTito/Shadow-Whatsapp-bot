@@ -201,6 +201,19 @@ export const commands = [
     },
   },
   {
+    name: 'autosave', aliases: ['savestatus'], usage: 'on|off', short: 'Save everyone\'s statuses to your chat', desc: 'Any connected number: get a private copy of every status people post on your WhatsApp (photos, videos, voice notes and text)', ...O, personal: true,
+    run(ctx) {
+      const v = ctx.args[0]?.toLowerCase()
+      const s = ctx.db.settings()
+      const p = config.PREFIX
+      if (!['on', 'off'].includes(v)) return ctx.reply(`Auto-save status is *${s.autosave ? 'on' : 'off'}* (this number).\n${p}autosave on – send me a copy of every status\n${p}autosave off – stop`)
+      s.autosave = v === 'on'; ctx.db.save()
+      return ctx.reply(v === 'on'
+        ? '✅ Auto-save status *on* (this number). New statuses will be sent to your private chat.'
+        : '✅ Auto-save status *off* (this number).')
+    },
+  },
+  {
     name: 'addsudo', aliases: ['addowner'], usage: 'number | @user', desc: 'Give another number owner powers', ...O,
     async run(ctx) {
       const n = await numberOf(ctx)

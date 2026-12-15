@@ -32,6 +32,9 @@ export default {
   // .imagine uses free picture services by default. Google has no free image models, so only
   // set this (e.g. gemini-3.1-flash-image) if your Gemini key has billing turned on.
   AI_IMAGE_MODEL: process.env.AI_IMAGE_MODEL || '',
+  // free Cloudflare account for .imagine (dash.cloudflare.com > Workers AI > Use REST API)
+  CLOUDFLARE_ACCOUNT_ID: (process.env.CLOUDFLARE_ACCOUNT_ID || '').trim(),
+  CLOUDFLARE_API_TOKEN: (process.env.CLOUDFLARE_API_TOKEN || '').trim(),
   TIMEZONE: process.env.TZ || 'Africa/Accra',
   // web port so free hosts see the bot as "running" (and for uptime pings)
   PORT: Number(process.env.PORT || 0),

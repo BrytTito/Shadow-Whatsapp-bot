@@ -8,7 +8,7 @@ Every line is readable, and it only talks to WhatsApp (plus Google Gemini if you
 | Category | Commands |
 |---|---|
 | General | menu / help, ping, alive, owner |
-| Owner | mode, addsudo, delsudo, sudolist, allowai, antidelete (on/chat/off), stats, backup, restore, broadcast, message, cloud (now / test) |
+| Owner | mode, addsudo, delsudo, sudolist, allowai, antidelete (on/chat/off), stats, backup, restore, broadcast, message, autowatch, autolike, autosave, cloud (now / test) |
 | Multi-user | pair, unpair, sessions |
 | System | update (check GitHub), update now (install + restart), reboot |
 | Group | kick, add, promote, demote, tagall, hidetag, close, open, link, revoke, setname, setdesc, ginfo, admins, ban, unban, banlist, ephemeral, pin, unpin, rules, setrules, report, leave |
@@ -202,6 +202,10 @@ back with `DEVICE=web` — everything except view-once still works.
   owner can do this, and it pauses between groups. `.broadcast all | message` does the same.
 - `.broadcast Group Name | message` posts once in that group and quietly notifies every member. It
   works for admins of that group and the main owner. Private mode and connected-only still apply.
+- `.autosave on` works for every connected number, not only the main one. It sends you a private copy of every new status that number can see. Each linked
+  number has its own switch. Copies go to the chat only, nothing is stored on the server.
+- `.save 233XXXXXXXXX` (any connected number) sends you the statuses that person has up now. Shadow only knows statuses
+  posted since its last restart. Replying to media with `.save` still keeps that file in `saved/media`.
 - `.message text` (or reply to a photo/video) sends a private message to every linked number. Main owner only.
 
 ## AI auto-reply (Tito)
@@ -232,8 +236,13 @@ left to `antilink`, and fixed filters win. It needs `GEMINI_API_KEY`; without a 
 
 ## Image generation
 
-`.imagine a lion wearing sunglasses` makes a picture and sends it back. It is free and needs no key.
-It uses Pollinations (about one picture a minute, small logo in the corner) and falls back to AI Horde
+`.imagine a lion wearing sunglasses` makes a picture and sends it back, for free.
+
+1. Make a free account at dash.cloudflare.com, open **Workers AI**, choose **Use REST API**, then create
+   a Workers AI API token and copy it with the Account ID.
+2. Set `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` in `config.env` (or the host's variables) and restart.
+
+The free plan has a daily allowance. When it runs out, or with no Cloudflare account, Shadow uses AI Horde
 (slower). The prompt is sent to those services, so do not put private details in it. If your Gemini key
 has billing on, set `AI_IMAGE_MODEL` (e.g. `gemini-3.1-flash-image`) to use Gemini first.
 

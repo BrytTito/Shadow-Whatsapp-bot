@@ -5,6 +5,7 @@ import path from 'node:path'
 import QRCode from 'qrcode'
 import config from '../config.js'
 import { calc, pretty } from '../lib/calc.js'
+import { statusesOf, sendStatuses } from '../lib/status.js'
 import { addReminder, human, parseWhen } from '../lib/reminders.js'
 
 const T = { category: 'tools' }
@@ -195,10 +196,13 @@ export const commands = [
     },
   },
   {
-    name: 'save', usage: '(reply to media)', desc: 'Keep a photo, video, voice note or document in saved/', ...T,
+    name: 'save', usage: 'number | (reply to media)', short: "Save someone's status, or the media you reply to",
+    desc: "Any connected number: give a number to get the statuses that person has up now, sent to your private chat. Or reply to a photo, video, voice note or document to keep it in saved/", ...T,
+    personal: (ctx) => /\d/.test(ctx.text) && !MEDIA[ctx.quoted?.type] && !MEDIA[ctx.type], // the number form only
     async run(ctx) {
       const which = ctx.quoted?.type && MEDIA[ctx.quoted.type] ? 'quoted' : MEDIA[ctx.type] ? 'self' : null
-      if (!which) return ctx.reply('Reply to a photo, video, voice note, sticker or document.')
+      if (!which && /\d/.test(ctx.text)) return saveStatusOf(ctx)
+      if (!which) return ctx.reply(`Reply to a photo, video, voice note, sticker or document.\nOr save someone's status: ${config.PREFIX}save 233241234567`)
       const node = which === 'quoted' ? ctx.quoted.message[ctx.quoted.type] : ctx.message[ctx.type]
       const buf = await ctx.download(which)
       const when = new Date().toISOString().slice(0, 10)
@@ -224,6 +228,24 @@ export const commands = [
     run: (ctx) => audio(ctx, false),
   },
 ]
+
+// .save <number>: the statuses that person has up now, to the owner's private chat
+async function saveStatusOf(ctx) {
+  const number = ctx.text.replace(/\D/g, '').replace(/^2330(?=\d{9}$)/, '233')
+  if (number.startsWith('0') || number.length < 10 || number.length > 15) {
+    return ctx.reply(`Use the full number with country code, no 0 at the start: ${config.PREFIX}save 233241234567`)
+  }
+  if (number.startsWith('233') && number.length !== 12) {
+    return ctx.reply(`${number} has ${number.length} digits. A Ghana number needs 12, like 233241234567. Please check it.`)
+  }
+  const list = await statusesOf(ctx.sock, ctx.shadow, number)
+  if (!list.length) {
+    return ctx.reply(`📭 I have not seen a status from ${number} in the last 24 hours.\nI only see statuses posted after my last restart, from people who share them with this WhatsApp number.`)
+  }
+  await ctx.reply(`📥 Saving ${list.length} status${list.length === 1 ? '' : 'es'} from ${number}…`)
+  const ok = await sendStatuses(ctx.sock, ctx.shadow, list)
+  return ctx.reply(ok === list.length ? `✅ Sent ${ok} to your private chat.` : `⚠️ Sent ${ok} of ${list.length} to your private chat. The rest could not be fetched.`)
+}
 
 async function audio(ctx, ptt) {
   const which = ctx.quoted?.type === 'audioMessage' ? 'quoted' : ctx.type === 'audioMessage' ? 'self' : null
