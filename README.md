@@ -229,9 +229,10 @@ left to `antilink`, and fixed filters win. It needs `GEMINI_API_KEY`; without a 
 
 ## Image generation
 
-`.imagine a lion wearing sunglasses` asks Gemini for a picture and sends it back.
-It uses the same `GEMINI_API_KEY` as Tito. If your key uses a different image model,
-change `AI_IMAGE_MODEL` in `config.env` (default `gemini-3.1-flash-image`).
+`.imagine a lion wearing sunglasses` makes a picture and sends it back. It is free and needs no key.
+It uses Pollinations (about one picture a minute, small logo in the corner) and falls back to AI Horde
+(slower). The prompt is sent to those services, so do not put private details in it. If your Gemini key
+has billing on, set `AI_IMAGE_MODEL` (e.g. `gemini-3.1-flash-image`) to use Gemini first.
 
 ## Fun
 

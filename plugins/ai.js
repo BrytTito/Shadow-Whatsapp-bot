@@ -2,6 +2,7 @@
 // Used for chat, voice-note transcription, summaries and custom personas.
 import config from '../config.js'
 import mainDb from '../lib/db.js'
+import { freeImage } from '../lib/image.js'
 
 const history = new Map() // chat -> recent turns, so follow-up questions make sense
 
@@ -52,9 +53,16 @@ async function ask(chat, prompt, { image, persona, training } = {}) {
 }
 
 // ---------- image generation ----------
-// Gemini sends the picture back as base64 in an inlineData part.
+// Free services by default. With AI_IMAGE_MODEL set (paid Gemini key) Gemini goes first.
 async function generateImage(prompt) {
-  if (!config.GEMINI_API_KEY) throw new Error('No GEMINI_API_KEY set. Get a free one at aistudio.google.com/apikey and add it to config.env')
+  if (config.AI_IMAGE_MODEL && config.GEMINI_API_KEY) {
+    try { return await geminiImage(prompt) } catch (e) { console.error('[imagine] gemini:', e.message) }
+  }
+  return { buffer: await freeImage(prompt), text: '' }
+}
+
+// Gemini sends the picture back as base64 in an inlineData part.
+async function geminiImage(prompt) {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${config.AI_IMAGE_MODEL}:generateContent`
   const res = await fetch(url, {
     method: 'POST',
@@ -169,9 +177,6 @@ export const commands = [
     name: 'imagine', aliases: ['image', 'img', 'draw'], usage: 'prompt', category: 'ai', desc: 'Generate a picture from a text prompt',
     async run(ctx) {
       if (!ctx.text) return ctx.reply(`Describe the picture you want: ${config.PREFIX}imagine a lion wearing sunglasses`)
-      if (!config.GEMINI_API_KEY) {
-        return ctx.reply('⚠️ Image generation needs a Gemini API key. Get a free one at aistudio.google.com/apikey, add GEMINI_API_KEY to config.env, then restart.')
-      }
       await ctx.react('🎨')
       try {
         const out = await generateImage(ctx.text.slice(0, 1000))

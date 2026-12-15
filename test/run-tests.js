@@ -654,17 +654,51 @@ await test('allowai works for hidden numbers and loosely typed numbers', async (
   assert.match(await send('.allowai del 233500000088', { from: OWNER }), /can no longer/)
 })
 
-await test('imagine asks for a prompt and a key', async () => {
+await test('imagine makes pictures for free, with a backup service', async () => {
   const config = (await import('../config.js')).default
-  const savedKey = config.GEMINI_API_KEY
+  const { timing } = await import('../lib/image.js')
+  const sharp = (await import('sharp')).default
+  const png = await sharp({ create: { width: 8, height: 8, channels: 3, background: 'red' } }).png().toBuffer()
+  const saved = { key: config.GEMINI_API_KEY, model: config.AI_IMAGE_MODEL, fetch: globalThis.fetch, timing: { ...timing } }
+  Object.assign(timing, { gap: 1, poll: 1, hordeMax: 500 })
   config.GEMINI_API_KEY = ''
+  config.AI_IMAGE_MODEL = ''
+  let pollOk = true
+  let hordeOk = true
+  const hosts = []
+  const json = (data, status = 200) => new Response(JSON.stringify(data), { status })
+  globalThis.fetch = async (url) => {
+    const u = new URL(url)
+    hosts.push(u.hostname)
+    if (u.hostname === 'generativelanguage.googleapis.com') return json({ error: { message: 'quota' } }, 429)
+    if (u.hostname === 'image.pollinations.ai') return pollOk ? new Response(png) : new Response('busy', { status: 402 })
+    if (!hordeOk) return json({ message: 'down' }, 503)
+    if (u.pathname.endsWith('/async')) return json({ id: 'x1' }, 202)
+    if (u.pathname.includes('/check/')) return json({ done: true })
+    return json({ generations: [{ img: png.toString('base64') }] })
+  }
+  const picture = async () => { await send('.imagine a cat'); return sent.find((s) => s.content.image)?.content.image }
+  const isJpeg = (b) => b?.[0] === 0xff && b[1] === 0xd8
   try {
     assert.match(await send('.imagine'), /Describe the picture/)
-    assert.match(await send('.imagine a cat'), /GEMINI_API_KEY/)
-    assert.equal(sent.length, 1)
-    assert.equal(sent[0].content.image, undefined)
+    assert.ok(isJpeg(await picture()), 'works with no Gemini key')
+    assert.deepEqual(hosts, ['image.pollinations.ai'])
+    pollOk = false
+    assert.ok(isJpeg(await picture()), 'backup service used')
+    assert.ok(hosts.includes('aihorde.net'))
+    hordeOk = false
+    assert.equal(await picture(), undefined)
+    assert.ok(sent.some((s) => /could not make that picture/.test(s.content.text || '')))
+    // a Gemini model that the key cannot use falls through to the free service
+    pollOk = true
+    config.GEMINI_API_KEY = 'k'
+    config.AI_IMAGE_MODEL = 'gemini-3-pro-image'
+    assert.ok(isJpeg(await picture()))
   } finally {
-    config.GEMINI_API_KEY = savedKey
+    config.GEMINI_API_KEY = saved.key
+    config.AI_IMAGE_MODEL = saved.model
+    Object.assign(timing, saved.timing)
+    globalThis.fetch = saved.fetch
   }
 })
 
