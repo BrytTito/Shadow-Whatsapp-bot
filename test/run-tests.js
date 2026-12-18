@@ -9,11 +9,8 @@ const TMP = path.join(os.tmpdir(), 'shadow-test-data')
 process.env.DATA_FILE = path.join(TMP, 'database.json')
 process.env.SAVED_DIR = path.join(TMP, 'saved') // keep test media out of the real saved/ folder
 process.env.OWNER_NUMBER = '233500000009'
-process.env.MEGA_EMAIL = ''
 process.env.CLOUD_REMOTE = '' // tests stay offline even when the real config.env has a cloud remote
 process.env.PREFIX = '.'
-process.env.CLOUDFLARE_ACCOUNT_ID = ''
-process.env.CLOUDFLARE_API_TOKEN = ''
 process.env.GEMINI_API_KEY = '' // tests must never call the AI service
 fs.rmSync(TMP, { recursive: true, force: true })
 
@@ -75,18 +72,6 @@ await test('menu lists categories', async () => {
   const t = await send('.menu')
   assert.ok(sent[0].content.image || sent[0].content.text) // picture + caption when media/menu.jpg exists
   for (const c of ['GENERAL', 'GROUP', 'PROTECTION', 'MEDIA', 'TOOLS', 'AI', 'FUN']) assert.match(t, new RegExp(c))
-})
-await test('menu still has its picture when MENU_IMAGE points to a missing file', async () => {
-  const config = (await import('../config.js')).default
-  const { menuImage } = await import('../plugins/general.js')
-  const old = config.MENU_IMAGE
-  config.MENU_IMAGE = 'menu.jpg' // what the live host is set to, with no such file there
-  try {
-    assert.equal(menuImage(), 'media/default-menu.jpg')
-    await send('.menu')
-    assert.deepEqual(sent[0].content.image, fs.readFileSync('media/default-menu.jpg'))
-    assert.match(sent[0].content.caption, /SHADOW/)
-  } finally { config.MENU_IMAGE = old }
 })
 await test('help for one command', async () => assert.match(await send('.help kick'), /Remove someone/))
 await test('ping replies', async () => assert.match(await send('.ping'), /Pinging/))
@@ -225,13 +210,52 @@ await test('.storage sends deleted messages privately, never into the group', as
   sent = []
   await handleMessage(sock, msg('.storage deleted', { from: OWNER }))
   assert.ok(sent[0].jid === GROUP && /Shadow storage[\s\S]*deleted: \*[1-9]/.test(sent[0].content.text), 'header counts deleted messages')
-  // two messages deleted in the same millisecond can come in either order, so look through them all
-  const item = sent.find((s) => s.jid === OWNER && /deleted but kept/.test(s.content.text))
+  const item = sent.find((s) => s.jid === OWNER)
   assert.ok(item && /Deleted message[\s\S]*Test Group[\s\S]*deleted but kept/.test(item.content.text), 'text sent to the owner')
   assert.ok(!sent.some((s) => s.jid === GROUP && s.content.text && /deleted but kept/.test(s.content.text)), 'group never receives it')
 })
-await test('.storage alone is view-once only', async () => {
-  assert.doesNotMatch(await send('.storage', { from: OWNER }), /deleted/i)
+await test('.fetch is owner-only and only sees its own number', async () => {
+  assert.match(await send('.fetch', { from: MEMBER }), /Only the owner/)
+  const { openDb } = await import('../lib/db.js')
+  const pairedFile = path.join(TMP, 'fetch.json')
+  fs.rmSync(pairedFile, { force: true })
+  const paired = { ...sock, shadow: { id: '233500000007', isMain: false, owners: ['233500000007'], db: openDb(pairedFile) } }
+  sent = []
+  await handleMessage(paired, msg('.fetch', { from: '233500000007@s.whatsapp.net' }))
+  const out = sent.map((s) => s.content.text || '').join('\n')
+  assert.match(out, /No view-once media saved for this number \(233500000007\)/)
+})
+await test('.fetch on the main number sees media filed under "main" and its own number', async () => {
+  const { openDb } = await import('../lib/db.js')
+  const { accountIds, capture, saveIndex } = await import('../lib/viewonce.js')
+  const mainFile = path.join(TMP, 'fetch-main.json')
+  fs.rmSync(mainFile, { force: true })
+  // the real main session: internal id "main", connected number in shadow.number
+  const mainSock = { ...sock, shadow: { id: 'main', isMain: true, number: '233500000009', owners: [], db: openDb(mainFile) } }
+  assert.deepEqual(accountIds(mainSock), ['main', '233500000009'])
+  // one saved entry filed under "main" (new saves) and one filed under the phone
+  // number (older saves) — both belong to this number and must show up in .fetch
+  const seed = (shadowId, id) => {
+    const e = capture({ ...mainSock, shadow: { ...mainSock.shadow, id: shadowId } }, {
+      key: { remoteJid: GROUP, id, participant: MEMBER },
+      message: { viewOnceMessageV2: { message: { imageMessage: { viewOnce: true, caption: 'keep' } } } },
+    }, { download: false })
+    const dir = path.join(process.env.SAVED_DIR, 'viewonce', String(e.account))
+    fs.mkdirSync(dir, { recursive: true })
+    e.file = path.join(dir, `${id}.jpg`)
+    fs.writeFileSync(e.file, Buffer.from('fake jpg ' + id))
+  }
+  seed('233500000009', 'FETCH-OLD1')
+  seed('main', 'FETCH-NEW1')
+  saveIndex()
+  sent = []
+  await handleMessage(mainSock, msg('.fetch 1', { from: OWNER }))
+  const header = sent.find((s) => s.content.text && /Fetch/.test(s.content.text))
+  assert.ok(header, 'sends a fetch header')
+  assert.match(header.content.text, /Fetch.*233500000009/)
+  assert.match(header.content.text, /View-once saved: \*2\*/) // both "main" and the number
+  assert.ok(sent.some((s) => s.jid === OWNER && s.content.image), 'media goes to the owner privately')
+  assert.ok(!sent.some((s) => s.jid === GROUP && (s.content.image || s.content.video)), 'never posts media into a group')
 })
 await test('.cloud reports when it is off and refuses to sync', async () => {
   const t = await send('.cloud', { from: OWNER })
@@ -454,207 +478,6 @@ await test('broadcast is owner-only and sends to groups', async () => {
   assert.match(t, /Broadcast sent to \*1\* group/)
 })
 
-await test('broadcast to one named group: its admins and the owner only', async () => {
-  const OTHER = '120363000000000002@g.us'
-  const old = sock.groupFetchAllParticipating
-  const people = [{ id: '9990002@lid', phoneNumber: ADMIN, admin: 'admin' }, { id: MEMBER_LID, phoneNumber: MEMBER, admin: null }]
-  sock.groupFetchAllParticipating = async () => ({
-    [GROUP]: { id: GROUP, subject: 'Test Group', participants: people },
-    [OTHER]: { id: OTHER, subject: 'Secret Group', participants: people.map((x) => ({ ...x, admin: null })) },
-  })
-  const posts = () => sent.filter((s) => s.content.mentions)
-  try {
-    assert.match(await send('.broadcast test  group | Exam | moved', { from: ADMIN, group: false }), /Sent to \*Test Group\* \(2 members/)
-    assert.deepEqual(posts(), [{ jid: GROUP, content: { text: 'Exam | moved', mentions: ['9990002@lid', MEMBER_LID] } }])
-    await send('.broadcast Test Group | hi', { from: '9990002@lid', alt: ADMIN }); assert.equal(posts().length, 1)
-    assert.match(await send('.broadcast Test Group | hi', { from: MEMBER }), /no group called/); assert.equal(sent.length, 1)
-    assert.match(await send('.broadcast Secret Group | hi', { from: ADMIN }), /no group called/); assert.equal(sent.length, 1)
-    assert.match(await send('.broadcast hi', { from: ADMIN }), /Only the owner/); assert.equal(sent.length, 1)
-    assert.match(await send('.broadcast Tset | hi', { from: OWNER }), /Nothing was sent/); assert.equal(sent.length, 1)
-    assert.match(await send('.broadcast group | hi', { from: OWNER }), /More than one/); assert.equal(sent.length, 1)
-    assert.match(await send('.broadcast Secret Group |', { from: OWNER }), /after the \| sign/); assert.equal(sent.length, 1)
-    await send('.broadcast Secret Group | hi', { from: OWNER }); assert.equal(posts()[0].jid, OTHER)
-    assert.match(await send('.broadcast all | hi', { from: OWNER }), /\*2\* groups/)
-  } finally { sock.groupFetchAllParticipating = old }
-})
-
-await test('message DMs every linked number, main owner only', async () => {
-  const { sessions } = await import('../lib/sessions.js')
-  const before = new Map(sessions)
-  sessions.clear()
-  try {
-    assert.match(await send('.message hi', { from: OWNER }), /No other numbers/)
-    for (const id of ['233500000071', '233500000072', '233500000009']) sessions.set(id, { id, isMain: false, owners: [id], status: 'offline' })
-    assert.match(await send('.message hi', { from: MEMBER }), /Only the owner/); assert.equal(sent.length, 1)
-    assert.match(await send('.message', { from: OWNER }), /Write a message/); assert.equal(sent.length, 1)
-    assert.match(await send('.message Update tonight', { from: OWNER }), /sent to \*2\* of 2/)
-    assert.deepEqual(sent.slice(0, 2).map((s) => s.jid), ['233500000071@s.whatsapp.net', '233500000072@s.whatsapp.net']) // not the sender
-    assert.match(sent[0].content.text, /Message from the Shadow owner\*\n\nUpdate tonight/)
-    // a linked number's own owner may not message everyone, or broadcast to every group
-    const linked = { ...sock, shadow: { id: '233500000071', isMain: false, owners: ['233500000071'], db: { settings: () => ({}), group: () => ({}), save() {} } } }
-    for (const cmd of ['.message hi', '.broadcast hi']) {
-      sent = []
-      await handleMessage(linked, msg(cmd, { fromMe: true }))
-      assert.equal(sent.length, 1); assert.match(sent[0].content.text, /🔒/)
-    }
-  } finally { sessions.clear(); for (const [k, v] of before) sessions.set(k, v) }
-})
-
-await test('autosave sends the owner a copy of each new status', async () => {
-  const { saveStatus, timing } = await import('../lib/status.js')
-  const gap = timing.gap
-  timing.gap = 1
-  const account = { id: 'main', isMain: true, owners: [], db }
-  const status = (id, message, extra = {}) => ({ key: { remoteJid: 'status@broadcast', id, participant: MEMBER_LID, participantAlt: MEMBER, ...extra.key }, pushName: 'Ama', messageTimestamp: extra.at || Math.floor(Date.now() / 1000), message })
-  const photo = { imageMessage: { caption: 'beach day', mimetype: 'image/jpeg', fileLength: 10 } }
-  const ok = async () => Buffer.from('pic')
-  try {
-    assert.match(await send('.autosave on', { from: MEMBER }), /Only numbers connected/)
-    sent = []
-    assert.equal(await saveStatus(sock, account, status('a0', photo), ok), false) // off by default
-    assert.match(await send('.autosave on', { from: OWNER }), /on\*/)
-    sent = []
-    assert.equal(await saveStatus(sock, account, status('a1', photo), ok), true)
-    assert.equal(sent.length, 1); assert.equal(sent[0].jid, OWNER)
-    assert.equal(sent[0].content.image.toString(), 'pic')
-    assert.match(sent[0].content.caption, /Ama · \+233500000003[\s\S]*beach day/)
-    assert.equal(await saveStatus(sock, account, status('a1', photo), ok), false) // delivered twice
-    assert.equal(await saveStatus(sock, account, status('a2', photo, { at: 1700000000 }), ok), false) // old
-    assert.equal(await saveStatus(sock, account, status('a3', photo, { key: { fromMe: true } }), ok), false)
-    assert.equal(await saveStatus(sock, account, status('a4', { protocolMessage: { type: 0 } }), ok), false)
-    assert.equal(sent.length, 1)
-    await saveStatus(sock, account, status('a5', { extendedTextMessage: { text: 'good morning' } }), ok)
-    assert.match(sent[1].content.text, /good morning/)
-    await saveStatus(sock, account, status('a6', { audioMessage: { ptt: true } }), ok)
-    assert.match(sent[2].content.text, /Ama/); assert.equal(sent[3].content.ptt, true)
-    // a failed download still reaches the owner, and does not block the next one
-    await saveStatus(sock, account, status('a7', photo), async () => { throw new Error('gone') })
-    assert.ok(sent[5].content.forward)
-    // a linked number's copies go to that number, not the main owner
-    const mine = { autosave: true }
-    const linked = { id: '233500000071', isMain: false, owners: ['233500000071'], db: { settings: () => mine } }
-    await saveStatus(sock, linked, status('a1', photo), ok)
-    assert.equal(sent.at(-1).jid, '233500000071@s.whatsapp.net')
-    mine.botOff = true
-    assert.equal(await saveStatus(sock, linked, status('a8', photo), ok), false)
-    await send('.autosave off', { from: OWNER })
-    assert.equal(await saveStatus(sock, account, status('a9', photo), ok), false)
-  } finally { timing.gap = gap }
-})
-
-await test('save <number> sends that person\'s current statuses', async () => {
-  const { noteStatus, timing } = await import('../lib/status.js')
-  const gap = timing.gap
-  timing.gap = 1
-  const main = { id: 'main' }
-  const now = Math.floor(Date.now() / 1000)
-  const post = (id, text, who, at = now) => noteStatus(main, { key: { remoteJid: 'status@broadcast', id, ...who }, messageTimestamp: at, message: { conversation: text } })
-  try {
-    assert.match(await send('.save 233500000003', { from: OWNER }), /not seen a status/)
-    post('p2', 'second', { participant: MEMBER }, now - 5)
-    post('p1', 'first', { participant: MEMBER_LID, participantAlt: MEMBER }, now - 50)
-    post('p3', 'other person', { participant: ADMIN })
-    post('p4', 'too old', { participant: MEMBER }, now - 90000)
-    post('p5', 'hidden number', { participant: '777@lid' })
-    post('p6', 'removed', { participant: MEMBER })
-    noteStatus(main, { key: { remoteJid: 'status@broadcast', id: 'r1', participant: MEMBER }, message: { protocolMessage: { type: 0, key: { id: 'p6' } } } })
-    assert.match(await send('.save 233500000003', { from: ADMIN }), /Only numbers connected/); assert.equal(sent.length, 1)
-    assert.match(await send('.save 0500000003', { from: OWNER }), /country code/)
-    assert.match(await send('.save 23350000003', { from: OWNER }), /has 11 digits/); assert.equal(sent.length, 1)
-    assert.match(await send('.save +233 50 000 0003', { from: OWNER }), /Sent 2 to your private chat/)
-    const got = sent.filter((s) => s.jid === OWNER).map((s) => s.content.text)
-    assert.equal(got.length, 2); assert.match(got[0], /first/); assert.match(got[1], /second/)
-    sock.signalRepository = { lidMapping: { getPNForLID: async (l) => (l === '777@lid' ? '233500000055:0@s.whatsapp.net' : null), getLIDForPN: async () => null } }
-    assert.match(await send('.save 233500000055', { from: OWNER }), /Sent 1 to/)
-  } finally { timing.gap = gap; delete sock.signalRepository }
-})
-
-await test('every connected number can use .autosave and .save for itself', async () => {
-  const { sessions } = await import('../lib/sessions.js')
-  const { noteStatus, timing } = await import('../lib/status.js')
-  const { openDb } = await import('../lib/db.js')
-  const gap = timing.gap
-  timing.gap = 1
-  const id = '233500000002' // ADMIN's own linked number
-  const account = { id, isMain: false, owners: [id], status: 'online', db: openDb(path.join(TMP, 'linked-status.json')) }
-  const own = { ...sock, user: { id: id + ':3@s.whatsapp.net' }, shadow: account }
-  const type = async (text) => { sent = []; await handleMessage(own, msg(text, { fromMe: true })) }
-  sessions.set(id, account)
-  try {
-    await type('.autosave on')
-    assert.match(sent[0].content.text, /Auto-save status \*on/)
-    assert.equal(account.db.settings().autosave, true); assert.ok(!db.settings().autosave)
-    noteStatus(account, { key: { remoteJid: 'status@broadcast', id: 'q1', participant: MEMBER }, message: { conversation: 'hello there' } })
-    await type('.save 233500000003')
-    const copy = sent.find((s) => /hello there/.test(s.content.text))
-    assert.equal(copy.jid, ADMIN) // to their own chat, not the main owner's
-    // the main Shadow reads the same group: it stays quiet instead of refusing them
-    assert.equal(await send('.autosave on', { from: ADMIN }), '')
-    assert.equal(await send('.save 233500000003', { from: ADMIN }), '')
-    account.status = 'offline'
-    assert.match(await send('.autosave on', { from: ADMIN }), /Only numbers connected/)
-  } finally { sessions.delete(id); timing.gap = gap }
-})
-
-await test('download: links, sites and safety', async () => {
-  const { linksIn, siteOf, photosIn } = await import('../lib/download.js')
-  assert.deepEqual(linksIn('see https://vm.tiktok.com/ZM1/, or youtu.be/abc?t=1!'), ['https://vm.tiktok.com/ZM1/', 'https://youtu.be/abc?t=1'])
-  assert.equal(siteOf('https://www.snapchat.com/spotlight/x'), 'Snapchat')
-  for (const bad of ['http://127.0.0.1/x', 'http://169.254.169.254/latest', 'https://tiktok.com.evil.net/a', 'https://eviltiktok.com/a', 'file:///etc/passwd', 'https://tiktok.com@evil.net/a', 'http://youtube.com:8080/a']) assert.equal(siteOf(bad), null, bad)
-  assert.deepEqual(photosIn('<meta property="og:image" content="https://i.x/a.jpg?a=1&amp;b=2">', 'Pinterest'), ['https://i.x/a.jpg?a=1&b=2'])
-  assert.deepEqual(photosIn('<meta property="og:type" content="video.other"><meta property="og:image" content="https://i.x/a.jpg">', 'Facebook'), []) // a thumbnail is not the video
-  const slides = { __DEFAULT_SCOPE__: { 'webapp.video-detail': { itemInfo: { itemStruct: { imagePost: { images: [{ imageURL: { urlList: ['https://p/1'] } }, { imageURL: { urlList: ['https://p/2'] } }] } } } } } }
-  assert.deepEqual(photosIn(`<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">${JSON.stringify(slides)}</script>`, 'TikTok'), ['https://p/1', 'https://p/2'])
-})
-
-if (process.platform !== 'win32') await test('download sends the files, then clears them from the server', async () => {
-  const sharp = (await import('sharp')).default
-  const dir = path.join(TMP, 'saved', 'downloads')
-  // stands in for yt-dlp: what it does depends on the link
-  const fake = path.join(TMP, 'fake-ytdlp')
-  fs.writeFileSync(fake, `#!${process.execPath}
-const fs = require('fs'), a = process.argv, link = a.at(-1), out = a[a.indexOf('-o') + 1].replace('%(autonumber)02d', '01')
-if (process.env.OWNER_NUMBER || process.env.GEMINI_API_KEY !== undefined) { console.error('leaked settings'); process.exit(1) }
-if (a.at(-2) !== '--') process.exit(9)
-if (link.includes('good')) fs.writeFileSync(out.replace('%(ext)s', 'mp4'), 'video')
-else if (link.includes('slow')) { fs.writeFileSync(out.replace('%(ext)s', 'mp4'), Buffer.alloc(41 * 1024 * 1024)) }
-else if (link.includes('yt')) { console.error('ERROR: Sign in to confirm you\u2019re not a bot'); process.exit(1) }
-else { console.error('ERROR: no video in this post'); process.exit(1) }
-`, { mode: 0o755 })
-  process.env.YTDLP_PATH = fake
-  const realFetch = globalThis.fetch
-  const jpg = await sharp({ create: { width: 8, height: 8, channels: 3, background: 'red' } }).png().toBuffer()
-  const asked = []
-  globalThis.fetch = async (u) => {
-    asked.push(String(u))
-    if (u.includes('/pin/inside')) return new Response('', { status: 302, headers: { location: 'http://127.0.0.1/admin' } })
-    if (u.includes('/pin/')) return new Response('<meta property="og:image" content="https://i.pinimg.com/a.png">')
-    if (u.includes('pinimg')) return new Response(jpg)
-    return new Response('', { status: 404 })
-  }
-  // look at the file while it is being sent: it is gone afterwards
-  const seen = []
-  const s2 = { ...sock, async sendMessage(jid, c) { const m = c.video || c.image; if (m) { seen.push({ c, bytes: fs.readFileSync(m.url) }) } return sock.sendMessage(jid, c) } }
-  const go = async (text, opts) => { sent = []; seen.length = 0; await handleMessage(s2, msg(text, opts)); return sent.map((s) => s.content.text || '').join('') }
-  const left = () => (fs.existsSync(dir) ? fs.readdirSync(dir) : [])
-  try {
-    assert.match(await go('.download'), /Reply to a message that has a link/)
-    assert.match(await go('.download http://127.0.0.1/x'), /cannot download from that site/)
-    // the way it is meant to be used: a reply to the link
-    await go('.download', { quoted: { stanzaId: 'x', participant: ADMIN, quotedMessage: { conversation: 'watch https://vm.tiktok.com/good/' } } })
-    assert.equal(seen.length, 1); assert.equal(seen[0].bytes.toString(), 'video'); assert.match(seen[0].c.caption, /TikTok/)
-    assert.deepEqual(left(), [])
-    await go('.dl https://pinterest.com/pin/1')
-    assert.equal((await sharp(seen[0].bytes).metadata()).format, 'jpeg')
-    asked.length = 0
-    assert.match(await go('.dl https://pinterest.com/pin/inside'), /could not get anything/)
-    assert.ok(!asked.some((u) => u.includes('127.0.0.1')), 'never follows a redirect into the host')
-    assert.match(await go('.dl https://youtube.com/yt'), /YouTube is blocking this server/)
-    assert.match(await go('.dl https://youtube.com/slow'), /too big/)
-    assert.deepEqual(left(), [])
-  } finally { globalThis.fetch = realFetch; delete process.env.YTDLP_PATH }
-})
-
 await test('transcribe and summarise ask for a message', async () => {
   assert.match(await send('.transcribe'), /Reply to a voice note/)
   assert.match(await send('.summarise'), /Reply to the long message/)
@@ -745,10 +568,6 @@ await test('tito starts and stops a private chat', async () => {
   try {
     // the command is for private chats only
     assert.match(await send('.tito', { from: MEMBER }), /approved admin/)
-    // nobody can switch it on without the owner's approval
-    assert.match(await send('.tito', { from: MEMBER, group: false }), /Goddess Amanda/)
-    assert.equal(db.group(MEMBER).autoReply, false)
-    await send('.allowai 233500000003', { from: OWNER })
     // it needs a Gemini key before it can switch on
     assert.match(await send('.tito what is up', { from: MEMBER, group: false }), /not set up/)
     assert.match(await send('.tito', { from: MEMBER, group: false }), /not set up/)
@@ -770,165 +589,17 @@ await test('tito starts and stops a private chat', async () => {
   }
 })
 
-await test('auto-reply only answers approved people in private chats', async () => {
+await test('imagine asks for a prompt and a key', async () => {
   const config = (await import('../config.js')).default
-  const saved = { key: config.GEMINI_API_KEY, delay: config.AUTOREPLY_DELAY, fetch: globalThis.fetch }
-  let asked = 0
-  config.GEMINI_API_KEY = 'test-key'
-  config.AUTOREPLY_DELAY = 0
-  globalThis.fetch = async () => { asked++; return { ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text: 'hey' }] } }] }) } }
-  const says = async (from) => { const n = asked; await send('hello there', { from, group: false }); await new Promise((r) => setTimeout(r, 30)); return asked > n }
-  try {
-    await send('.allowai del 233500000003', { from: OWNER })
-    // a chat somebody switched on earlier without approval stays quiet now
-    db.group(MEMBER).autoReply = true
-    delete db.group(MEMBER).autoReplyBy
-    assert.equal(await says(MEMBER), false)
-    await send('.allowai 233500000003', { from: OWNER })
-    assert.equal(await says(MEMBER), true)
-    // a chat the owner switched on himself works without approval
-    Object.assign(db.group(ADMIN), { autoReply: true, autoReplyBy: 'owner' })
-    assert.equal(await says(ADMIN), true)
-    Object.assign(db.group(ADMIN), { autoReply: false })
-  } finally {
-    await send('.allowai del 233500000003', { from: OWNER })
-    db.group(MEMBER).autoReply = false
-    config.GEMINI_API_KEY = saved.key
-    config.AUTOREPLY_DELAY = saved.delay
-    globalThis.fetch = saved.fetch
-  }
-})
-
-await test('a paired number needs .allowai before it can use auto-reply', async () => {
-  const config = (await import('../config.js')).default
-  const { openDb } = await import('../lib/db.js')
-  const saved = { key: config.GEMINI_API_KEY, delay: config.AUTOREPLY_DELAY, fetch: globalThis.fetch }
-  const userDb = openDb(path.join(TMP, '233500000077.json'))
-  const SELF = '233500000077@s.whatsapp.net'
-  const out = []
-  let asked = 0
-  let n = 0
-  const user = {
-    ...sock, user: { id: '233500000077:3@s.whatsapp.net', lid: '9990077:3@lid' },
-    shadow: { id: '233500000077', isMain: false, owners: ['233500000077'], db: userDb },
-    async sendMessage(jid, c) { out.push({ jid, text: c.text }); return { key: { id: 'P' + out.length } } },
-  }
-  const go = async (chat, text, fromMe) => {
-    const before = out.length
-    await handleMessage(user, { key: { remoteJid: chat, fromMe, id: 'pair' + n++ }, message: { conversation: text }, pushName: 'x' })
-    await new Promise((r) => setTimeout(r, 30))
-    return out.slice(before).map((o) => o.text).join('\n')
-  }
-  config.GEMINI_API_KEY = 'test-key'
-  config.AUTOREPLY_DELAY = 0
-  globalThis.fetch = async () => { asked++; return { ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text: 'tito here' }] } }] }) } }
-  try {
-    // not approved: no way to switch it on, and they cannot approve themselves
-    for (const c of ['.autoreply on', '.autoreply dms on', '.autoreply all on', '.tito']) assert.match(await go(SELF, c, true), /Goddess Amanda/, c)
-    assert.match(await go(GROUP, '.autoreply on', true), /Goddess Amanda/)
-    assert.match(await go(SELF, '.allowai 233500000077', true), /Only the main bot owner/)
-    userDb.settings().autoreplyDms = true // switched on before this rule existed
-    assert.equal(await go('233500000081@s.whatsapp.net', 'hi', false), '')
-    userDb.settings().autoreplyDms = false
-    // approved: one command in their own chat answers everybody who writes to them
-    await send('.allowai 233500000077', { from: OWNER })
-    assert.match(await go('9990077@lid', '.autoreply on', true), /every private message/)
-    assert.equal(await go('233500000082@s.whatsapp.net', 'hi', false), 'tito here')
-    assert.equal(await go('9990083@lid', 'hi', false), 'tito here')
-    assert.equal(await go(GROUP, 'hi', false), '')
-    assert.equal(await go('1203@newsletter', 'hi', false), '')
-    // the owner takes it back: replies stop at once
-    await send('.allowai del 233500000077', { from: OWNER })
-    assert.equal(await go('233500000084@s.whatsapp.net', 'hi', false), '')
-    assert.equal(asked, 2)
-    assert.match(await go(SELF, '.autoreply off', true), /is \*off\*/)
-  } finally {
-    config.GEMINI_API_KEY = saved.key
-    config.AUTOREPLY_DELAY = saved.delay
-    globalThis.fetch = saved.fetch
-  }
-})
-
-await test('allowai works for hidden numbers and loosely typed numbers', async () => {
-  const hidden = '9990088@lid' // WhatsApp shows only this id, never the phone number
-  const lidSock = { ...sock, signalRepository: { lidMapping: {
-    getPNForLID: async () => null,
-    getLIDForPN: async (pn) => (pn.startsWith('233500000088@') ? hidden : null),
-  } } }
-  const ask = async () => {
-    sent = []
-    await handleMessage(lidSock, { key: { remoteJid: hidden, fromMe: false, id: 'lid' + Math.random() }, message: { conversation: '.autoreply on' }, pushName: 'x' })
-    return sent.map((s) => s.content.text).join('\n')
-  }
-  assert.match(await ask(), /Goddess Amanda/)
-  assert.match(await send('.allowai +233 50 000 0088', { from: OWNER }), /233500000088 can now switch/)
-  assert.match(await ask(), /is \*on\* in this chat/)
-  await send('.allowai del 233500000088', { from: OWNER })
-  assert.match(await ask(), /Goddess Amanda/)
-  // tagging somebody puts their hidden id in the text; that id is not a phone number
-  assert.match(await send('.allowai @123456789012345', { from: OWNER, mentions: [MEMBER_LID] }), /233500000003 can now switch/)
-  await send('.allowai del 233500000003', { from: OWNER })
-  // 233 followed by the local 0 is the same number
-  assert.match(await send('.allowai 2330500000088', { from: OWNER }), /233500000088 can now switch/)
-  assert.match(await send('.allowai del 233500000088', { from: OWNER }), /can no longer/)
-})
-
-await test('imagine makes pictures for free, with a backup service', async () => {
-  const config = (await import('../config.js')).default
-  const { timing } = await import('../lib/image.js')
-  const sharp = (await import('sharp')).default
-  const png = await sharp({ create: { width: 8, height: 8, channels: 3, background: 'red' } }).png().toBuffer()
-  const saved = { key: config.GEMINI_API_KEY, model: config.AI_IMAGE_MODEL, fetch: globalThis.fetch, timing: { ...timing } }
-  Object.assign(timing, { poll: 1, hordeMax: 500 })
+  const savedKey = config.GEMINI_API_KEY
   config.GEMINI_API_KEY = ''
-  config.AI_IMAGE_MODEL = ''
-  let cfOk = true
-  let cfCall
-  let hordeOk = true
-  const hosts = []
-  const json = (data, status = 200) => new Response(JSON.stringify(data), { status })
-  globalThis.fetch = async (url, opts) => {
-    const u = new URL(url)
-    hosts.push(u.hostname)
-    if (u.hostname === 'generativelanguage.googleapis.com') return json({ error: { message: 'quota' } }, 429)
-    if (u.hostname === 'api.cloudflare.com') {
-      cfCall = { path: u.pathname, auth: opts.headers.authorization, body: JSON.parse(opts.body) }
-      return cfOk ? json({ success: true, result: { image: png.toString('base64') } }) : json({ success: false, errors: [{ code: 4006, message: 'daily free allocation used' }] }, 429)
-    }
-    if (!hordeOk) return json({ message: 'down' }, 503)
-    if (u.pathname.endsWith('/async')) return json({ id: 'x1' }, 202)
-    if (u.pathname.includes('/check/')) return json({ done: true })
-    return json({ generations: [{ img: png.toString('base64') }] })
-  }
-  const picture = async () => { await send('.imagine a cat'); return sent.find((s) => s.content.image)?.content.image }
-  const isJpeg = (b) => b?.[0] === 0xff && b[1] === 0xd8
   try {
     assert.match(await send('.imagine'), /Describe the picture/)
-    assert.ok(isJpeg(await picture()), 'works with no Gemini key')
-    assert.ok(hosts.every((h) => h === 'aihorde.net'), 'no Cloudflare account: AI Horde only')
-    config.CLOUDFLARE_ACCOUNT_ID = 'acc'
-    config.CLOUDFLARE_API_TOKEN = 'tok'
-    hosts.length = 0
-    assert.ok(isJpeg(await picture()))
-    assert.deepEqual(hosts, ['api.cloudflare.com'])
-    assert.deepEqual(cfCall, { path: '/client/v4/accounts/acc/ai/run/@cf/black-forest-labs/flux-1-schnell', auth: 'Bearer tok', body: { prompt: 'a cat', steps: 4 } })
-    cfOk = false
-    assert.ok(isJpeg(await picture()), 'backup service used')
-    assert.ok(hosts.includes('aihorde.net'))
-    hordeOk = false
-    assert.equal(await picture(), undefined)
-    assert.ok(sent.some((s) => /could not make that picture/.test(s.content.text || '')))
-    // a Gemini model that the key cannot use falls through to the free service
-    cfOk = true
-    config.GEMINI_API_KEY = 'k'
-    config.AI_IMAGE_MODEL = 'gemini-3-pro-image'
-    assert.ok(isJpeg(await picture()))
+    assert.match(await send('.imagine a cat'), /GEMINI_API_KEY/)
+    assert.equal(sent.length, 1)
+    assert.equal(sent[0].content.image, undefined)
   } finally {
-    config.GEMINI_API_KEY = saved.key
-    config.AI_IMAGE_MODEL = saved.model
-    config.CLOUDFLARE_ACCOUNT_ID = config.CLOUDFLARE_API_TOKEN = ''
-    Object.assign(timing, saved.timing)
-    globalThis.fetch = saved.fetch
+    config.GEMINI_API_KEY = savedKey
   }
 })
 
@@ -954,50 +625,6 @@ await test('joke tells a joke', async () => {
   const t = await send('.joke')
   assert.match(t, /😂/)
   assert.ok(t.length > 20)
-})
-
-// ---------- key storage ----------
-const { KeyStore } = await import('../lib/sessions.js')
-const { useMultiFileAuthState } = await import('baileys')
-const KEYS = path.join(TMP, 'keys')
-
-await test('old key files move into one file and keep their values', async () => {
-  const old = (await useMultiFileAuthState(KEYS)).state.keys
-  const group = '1203-16@g.us::99_1.0'
-  await old.set({ session: { '111.0': Buffer.from('v1'), '222.0': Buffer.from('two') }, 'sender-key': { [group]: Buffer.from('gk') } })
-  await old.set({ session: { '111.0': Buffer.from('v2') } }) // leaves a .bak behind
-  fs.writeFileSync(path.join(KEYS, 'creds.json'), '{"registered":true}')
-  const store = new KeyStore(KEYS)
-  assert.ok(await store.open() > 0)
-  assert.deepEqual(fs.readdirSync(KEYS).sort(), ['creds.json', 'keys.log'])
-  const got = await store.get('session', ['111.0', '222.0', 'missing'])
-  assert.equal(got['111.0'].toString(), 'v2')
-  assert.equal(got['222.0'].toString(), 'two')
-  assert.equal(Object.keys(got).length, 2)
-  assert.equal((await store.get('sender-key', [group]))[group].toString(), 'gk')
-  store.close()
-})
-
-await test('keys survive restarts, deletes, a torn write and compaction', async () => {
-  let store = new KeyStore(KEYS)
-  await store.open()
-  await store.set({ session: { '222.0': null } })
-  for (let i = 0; i < 400; i++) await store.set({ session: { '111.0': Buffer.alloc(20_000, i % 250) } })
-  assert.ok(store.size < 3 * 1024 * 1024, `keys.log did not shrink: ${store.size}`)
-  store.close()
-  await assert.rejects(store.set({ session: { x: Buffer.from('late') } }), { code: 'ENOENT' })
-  fs.appendFileSync(path.join(KEYS, 'keys.log'), '"session-333.0.json"\t{"type":"Buf') // crash mid-write
-  store = new KeyStore(KEYS)
-  await store.open()
-  await store.set({ session: { '444.0': Buffer.from('after') } })
-  store.close()
-  store = new KeyStore(KEYS)
-  await store.open()
-  const got = await store.get('session', ['111.0', '222.0', '333.0', '444.0'])
-  assert.deepEqual(Object.keys(got).sort(), ['111.0', '444.0'])
-  assert.deepEqual(got['111.0'], Buffer.alloc(20_000, 399 % 250))
-  assert.equal(got['444.0'].toString(), 'after')
-  store.close()
 })
 
 // stickers need FFmpeg, so only run these checks when it is installed

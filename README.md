@@ -3,17 +3,17 @@
 Your own WhatsApp bot, built from scratch on the open-source [Baileys](https://github.com/WhiskeySockets/Baileys) library.
 Every line is readable, and it only talks to WhatsApp (plus Google Gemini if you turn on AI). No outside session sites.
 
-## Commands (99)
+## Commands (100)
 
 | Category | Commands |
 |---|---|
 | General | menu / help, ping, alive, owner |
-| Owner | mode, addsudo, delsudo, sudolist, allowai, antidelete (on/chat/off), stats, backup, restore, broadcast, message, autowatch, autolike, autosave, cloud (now / test) |
+| Owner | mode, addsudo, delsudo, sudolist, allowai, antidelete (on/chat/off), stats, backup, restore, broadcast, cloud (now / test) |
 | Multi-user | pair, unpair, sessions |
 | System | update (check GitHub), update now (install + restart), reboot |
 | Group | kick, add, promote, demote, tagall, hidetag, close, open, link, revoke, setname, setdesc, ginfo, admins, ban, unban, banlist, ephemeral, pin, unpin, rules, setrules, report, leave |
 | Protection | antilink (off/delete/warn/kick), antiflood, antitag, warn, resetwarn, warnlimit, warns, welcome, goodbye, setwelcome, setgoodbye |
-| Media | sticker (image/GIF/video, `crop`, `pack | author`), take, toimg, vv, autovv / antivv (p/g/off, `skip` / `unskip` / `skipped` to leave single chats out: nothing from a skipped chat is saved or uploaded — revealed media is also saved in `saved/viewonce/`), storage / vault (owner: view-once + deleted messages, sent to you privately) |
+| Media | sticker (image/GIF/video, `crop`, `pack | author`), take, toimg, vv, antivv (p/g/off — revealed media is also saved in `saved/viewonce/`), fetch (each linked number pulls its own saved view-once from the cloud), storage / vault (owner: view-once + deleted messages, sent to you privately) |
 | Tools | afk, filter, stop, del, poll, jid, remind, note, calc, define, qr, save, tovn, toaudio |
 | AI | ai (also reads photos), aireset, transcribe, persona, summarise, autoreply, tito, imagine |
 | Fun | fancy, flip, dice, 8ball, joke, truth, dare, trivia, top, wouldyourather, neverhaveiever |
@@ -59,10 +59,8 @@ Paired logins live in `sessions/<number>` and are restarted automatically. Each 
 ## Automatic disk cleanup
 
 Shadow keeps copies of view-once media (`saved/viewonce/`) and a log (`logs/shadow.log`). It also
-keeps the WhatsApp login under `session/` and `sessions/<number>/`: `creds.json` plus `keys.log`,
-which holds all of that number's encryption keys. (Older versions wrote one tiny file per key, which
-could use up every file slot on a host and cause `ENOSPC` with plenty of space free. Those files are
-moved into `keys.log` at the next start, without linking again.) Never delete `keys.log` by hand.
+writes the WhatsApp login as many small files under `session/` and `sessions/<number>/`. On its own
+that data can fill a small disk, and a full disk makes WhatsApp throw `ENOSPC` on every message.
 
 Shadow handles this automatically — no command needed:
 
@@ -110,20 +108,11 @@ stores it scrambled in `%APPDATA%\rclone\rclone.conf`, and checks the connection
 finishes. The rclone program, that login file and `config.env` are never part of this
 repository — only the small setup script is.
 
-**Hosting panel (Bot-Hosting etc.)?** No rclone setup needed: add `MEGA_EMAIL` and
-`MEGA_PASSWORD` to the panel's environment variables (two-factor OFF on the Mega account) and
-restart. Shadow then talks to Mega directly through the small megajs library (no rclone,
-which does not fit on small hosts); `CLOUD_REMOTE` defaults to `mega:Shadow`.
-
-Upload first, send second: auto view-once, `.vv` and antidelete wait until the media is in the
-cloud before sending it (up to 2 minutes; if the cloud is down it is still sent and the caption
-says so). `.storage` lists the cloud archive too, so it also sends files uploaded from another
-computer. It is for view-once media only: `.storage all` sends all of it, `.storage deleted` sends deleted messages instead. `.storage clear` permanently wipes the WHOLE Mega account (every file and folder, not only
-Shadow's, Rubbish Bin included) and the saved media on the server (deleted text messages are kept); it asks you to send `.storage clear confirm`
-within a minute first.
-
 Commands: `.cloud` shows the state, `.cloud now` uploads everything immediately and `.cloud test`
-checks the login. Files land in `<remote>:Shadow/viewonce/<account>/` and
+checks the login. Each connected number can pull its own saved media back with `.fetch` (or
+`.fetch 20`); a paired number only ever sees its own account — never the main number's or
+another pair's.
+Files land in `<remote>:Shadow/viewonce/<account>/` and
 `<remote>:Shadow/deleted/<account>/`, with the message details kept in the local `index.json`.
 
 Uploads are only marked done after rclone exits successfully. Cleanup removes the local copy after
@@ -198,65 +187,38 @@ back with `DEVICE=web` — everything except view-once still works.
 - `.note address | 12 Main St`, then `.note address` to read it; `.note` lists every note.
 - `.backup` sends a zip of the `data/` folder. Reply to that zip with `.restore` to load it back.
   Shadow restarts itself, so run it with `start-shadow.bat` for the restart to happen.
-- `.broadcast message` (or reply to a photo/video) sends to every group Shadow is in. Only the main
-  owner can do this, and it pauses between groups. `.broadcast all | message` does the same.
-- `.broadcast Group Name | message` posts once in that group and quietly notifies every member. It
-  works for admins of that group and the main owner. Private mode and connected-only still apply.
-- `.autosave on` works for every connected number, not only the main one. It sends you a private copy of every new status that number can see. Each linked
-  number has its own switch. Copies go to the chat only, nothing is stored on the server.
-- `.save 233XXXXXXXXX` (any connected number) sends you the statuses that person has up now. Shadow only knows statuses
-  posted since its last restart. Replying to media with `.save` still keeps that file in `saved/media`.
-- `.message text` (or reply to a photo/video) sends a private message to every linked number. Main owner only.
+- `.broadcast message` (or reply to a photo/video) sends to every group Shadow is in. It only
+  works from the number in `OWNER_NUMBER`, and it pauses between groups.
 
 ## AI auto-reply (Tito)
 
 Tito answers normal messages (never commands) in chats where auto-reply is on, and keeps a
-short memory of each chat. In a **private chat**, people the owner approved with
-`.allowai` can start it themselves with `.tito`. In **groups**, only the owner can switch it on.
+short memory of each chat. In a **private chat** you can start talking to Tito yourself with
+`.tito`. In **groups**, only the owner can switch it on; anyone else needs approval first.
 
 - `.tito` — private chat only: start talking to Tito here. `.tito off` stops it, and
   `.tito <question>` asks one question without switching auto-reply on.
-- `.allowai 233XXXXXXXXX` — owner approves someone to use auto-reply in their private chat (tagging or replying also works).
-- Someone running Shadow on **their own paired number** also needs `.allowai`. Once approved, they send
-  `.autoreply on` in their own chat (message yourself) and Tito answers every private message they get.
-  Only the main owner can use `.allowai`; a paired number cannot approve itself.
-- `.allowai del 233XXXXXXXXX` — remove their access; replies stop at once. `.allowai` lists everyone approved.
+- `.allowai 233XXXXXXXXX` — owner approves someone for group use (tagging or replying also works).
+- `.allowai del 233XXXXXXXXX` — remove their access. `.allowai` lists everyone approved.
 - `.autoreply on` / `.autoreply off` — reply with Tito in **this chat** (group or private).
-  The owner can always do this. An approved person can do it in their own private chat.
+  The owner can always do this. An approved person can do it in their own private chat, and in
+  a group only if they are a group admin.
 - `.autoreply dms on` — owner only: answer **every** private chat, even ones never enabled.
 - `.autoreply all off` — owner only: global kill switch; `.autoreply all on` resumes.
 - `.autoreply` — show the current state.
 
-Anyone who tries to switch auto-reply on without approval is told:
+Anyone who tries to switch group auto-reply on without approval is told:
 `🔒 Sorry, ask Goddess Amanda for permission or contact boss Tito.`
 The names come from `AI_GATEKEEPER` and `AI_NAME` in `config.env`.
 
 Safety limits: one reply per chat every 5 seconds, no parallel calls in the same chat, links are
 left to `antilink`, and fixed filters win. It needs `GEMINI_API_KEY`; without a key it stays quiet.
 
-## Downloads
-
-Reply to a message that has a link with `.download` (or type `.download <link>`) to get its video or
-photos: YouTube, TikTok, Instagram, Facebook, Snapchat, X, Threads, Pinterest, Reddit and more.
-
-- Videos use [yt-dlp](https://github.com/yt-dlp/yt-dlp). Shadow installs the official release in `tools/bin`
-  the first time and updates it weekly. Photos are read from the post's public page.
-- Files go to the cloud folder `downloads/` first (when the cloud is on), then to the chat, and are then
-  deleted from the server. They are not part of `.storage`.
-- Private posts and posts that need a login do not work. YouTube and Instagram often block hosting servers.
-- `DOWNLOAD_MAX_MB` sets the size limit (40 by default). Only download what you are allowed to use.
-
 ## Image generation
 
-`.imagine a lion wearing sunglasses` makes a picture and sends it back, for free.
-
-1. Make a free account at dash.cloudflare.com, open **Workers AI**, choose **Use REST API**, then create
-   a Workers AI API token and copy it with the Account ID.
-2. Set `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` in `config.env` (or the host's variables) and restart.
-
-The free plan has a daily allowance. When it runs out, or with no Cloudflare account, Shadow uses AI Horde
-(slower). The prompt is sent to those services, so do not put private details in it. If your Gemini key
-has billing on, set `AI_IMAGE_MODEL` (e.g. `gemini-3.1-flash-image`) to use Gemini first.
+`.imagine a lion wearing sunglasses` asks Gemini for a picture and sends it back.
+It uses the same `GEMINI_API_KEY` as Tito. If your key uses a different image model,
+change `AI_IMAGE_MODEL` in `config.env` (default `gemini-3.1-flash-image`).
 
 ## Fun
 
@@ -266,13 +228,13 @@ has billing on, set `AI_IMAGE_MODEL` (e.g. `gemini-3.1-flash-image`) to use Gemi
 ## Safety
 
 - Use a spare number. WhatsApp can ban numbers used by unofficial bots, especially for spam.
-- `.broadcast` to every group is owner-only but it is still mass messaging — use it rarely.
+- `.broadcast` is owner-only but it is still mass messaging — use it rarely.
 - Never share your `session` folder or `config.env` — anyone with the session can use that WhatsApp.
 - `vv` (view-once) is owner-only and sends the media to your own chat.
 - View-once media is downloaded and kept in `saved/viewonce/` (with `index.json`) as soon as it
   arrives, so `vv` still works after a restart or once the original download link expires.
   It is deleted automatically by the rules above; delete that folder to clear the copies now.
 - Messages someone deletes for everyone are kept in `saved/deleted/` (text in `index.json`,
-  media as files) and can be sent back with `.storage deleted`. Both go
+  media as files) and can be sent back with `.storage deleted`. `.storage` sends everything,
   always to your own chat, never into the group it was run in. Deleted-message copies also follow
   the cleanup/cloud rules.
