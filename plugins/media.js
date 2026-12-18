@@ -1,6 +1,6 @@
 // Stickers and media tools.
 import config from '../config.js'
-import { imageToSticker, videoToSticker, stickerToImage, addExif } from '../lib/sticker.js'
+import { imageToSticker, videoToSticker, stickerToImage, stickerToVideo, addExif } from '../lib/sticker.js'
 import { capture, get, ensureMedia, resend, contentOf, hasMedia, allSaved, accountIds, cloudFirst, whereLine, clearSaved, chatSkipped } from '../lib/viewonce.js'
 import { allDeleted, ensureDeletedMedia, contentOf as deletedContentOf, clearDeletedMedia } from '../lib/deleted.js'
 import { cloudEnabled, listTree, remotePath, downloadBuffer, clearCount, clearCloud, megaNative } from '../lib/cloud.js'
@@ -175,6 +175,22 @@ export const commands = [
       if (!media) return ctx.reply('Reply to a sticker.')
       const buf = await ctx.download(media.which)
       return ctx.reply({ image: await stickerToImage(buf), caption: '🖼️ Here you go' })
+    },
+  },
+  {
+    name: 'tovid', aliases: ['tovideo'], usage: '(reply to a sticker)', short: 'Sticker → video (MP4)', desc: 'Turn an animated or still sticker into a short MP4 video', ...M,
+    async run(ctx) {
+      const media = pick(ctx, ['stickerMessage'])
+      if (!media) return ctx.reply('Reply to a sticker.')
+      await ctx.react('⏳')
+      try {
+        const video = await stickerToVideo(await ctx.download(media.which))
+        await ctx.reply({ video, mimetype: 'video/mp4', caption: '🎥 Here is your video' })
+        return ctx.react('✅')
+      } catch (e) {
+        await ctx.react('❌')
+        return ctx.reply(`Could not make a video: ${e.message}`)
+      }
     },
   },
   {

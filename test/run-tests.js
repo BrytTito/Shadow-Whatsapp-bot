@@ -18,7 +18,7 @@ process.env.GEMINI_API_KEY = '' // tests must never call the AI service
 fs.rmSync(TMP, { recursive: true, force: true })
 
 const { loadPlugins, handleMessage, commandList, rememberSent } = await import('../lib/handler.js')
-const { imageToSticker, videoToSticker, stickerToImage } = await import('../lib/sticker.js')
+const { imageToSticker, videoToSticker, stickerToImage, stickerToVideo } = await import('../lib/sticker.js')
 const { onParticipants } = await import('../lib/events.js')
 const db = (await import('../lib/db.js')).default
 
@@ -232,6 +232,9 @@ await test('.storage sends deleted messages privately, never into the group', as
 })
 await test('.storage alone is view-once only', async () => {
   assert.doesNotMatch(await send('.storage', { from: OWNER }), /deleted/i)
+})
+await test('tovid asks for a sticker', async () => {
+  assert.match(await send('.tovid'), /Reply to a sticker/)
 })
 await test('.fetch is owner-only and each number only pulls its own media', async () => {
   const { openDb } = await import('../lib/db.js')
@@ -1078,8 +1081,16 @@ if (hasFfmpeg) {
     const img = await stickerToImage(await imageToSticker(png, { pack: 'a', author: 'b' }))
     assert.equal(img.slice(1, 4).toString(), 'PNG')
   })
+  await test('sticker → video', async () => {
+    const mp4 = await stickerToVideo(await imageToSticker(png, { pack: 'a', author: 'b' }))
+    assert.equal(mp4.slice(4, 8).toString(), 'ftyp'); assert.ok(mp4.length > 1000)
+  })
 } else {
-  console.log('… skipping 3 sticker checks (FFmpeg is not installed)')
+  await test('tovid explains when FFmpeg is missing', async () => {
+    const png = await (await import('sharp')).default({ create: { width: 200, height: 200, channels: 4, background: '#663399' } }).png().toBuffer()
+    await assert.rejects(stickerToVideo(await imageToSticker(png, { pack: 'a', author: 'b' })), /ffmpeg/i)
+  })
+  console.log('… skipping 4 sticker checks (FFmpeg is not installed)')
 }
 
 console.log(`\nAll ${passed} tests passed. ${commandList.length} commands.`)
