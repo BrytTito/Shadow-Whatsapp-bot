@@ -3,7 +3,7 @@
 Your own WhatsApp bot, built from scratch on the open-source [Baileys](https://github.com/WhiskeySockets/Baileys) library.
 Every line is readable, and it only talks to WhatsApp (plus Google Gemini if you turn on AI). No outside session sites.
 
-## Commands (99)
+## Commands (103)
 
 | Category | Commands |
 |---|---|
@@ -13,7 +13,7 @@ Every line is readable, and it only talks to WhatsApp (plus Google Gemini if you
 | System | update (check GitHub), update now (install + restart), reboot |
 | Group | kick, add, promote, demote, tagall, hidetag, close, open, link, revoke, setname, setdesc, ginfo, admins, ban, unban, banlist, ephemeral, pin, unpin, rules, setrules, report, leave |
 | Protection | antilink (off/delete/warn/kick), antiflood, antitag, warn, resetwarn, warnlimit, warns, welcome, goodbye, setwelcome, setgoodbye |
-| Media | sticker (image/GIF/video, `crop`, `pack | author`), take, toimg, vv, autovv / antivv (p/g/off, `skip` / `unskip` / `skipped` to leave single chats out: nothing from a skipped chat is saved or uploaded — revealed media is also saved in `saved/viewonce/`), storage / vault (owner: view-once + deleted messages, sent to you privately) |
+| Media | sticker (image/GIF/video, `crop`, `pack | author`), take, toimg, vv, autovv / antivv (p/g/off, `skip` / `unskip` / `skipped` to leave single chats out: nothing from a skipped chat is saved or uploaded — revealed media is also saved in `saved/viewonce/`), fetch (each connected number pulls its own saved view-once from the server + cloud, privately), storage / vault (main number: view-once, or `deleted` for deleted messages, sent to you privately) |
 | Tools | afk, filter, stop, del, poll, jid, remind, note, calc, define, qr, save, tovn, toaudio |
 | AI | ai (also reads photos), aireset, transcribe, persona, summarise, autoreply, tito, imagine |
 | Fun | fancy, flip, dice, 8ball, joke, truth, dare, trivia, top, wouldyourather, neverhaveiever |
@@ -123,7 +123,11 @@ Shadow's, Rubbish Bin included) and the saved media on the server (deleted text 
 within a minute first.
 
 Commands: `.cloud` shows the state, `.cloud now` uploads everything immediately and `.cloud test`
-checks the login. Files land in `<remote>:Shadow/viewonce/<account>/` and
+checks the login. Every connected number can pull its own saved view-once media back with
+`.fetch` (or `.fetch 20` / `.fetch all`): it only ever sees the account of the number running it,
+including cloud files uploaded from another computer, and sends them privately to the requester.
+A paired number never sees the main number's media or another pair's. Files land in
+`<remote>:Shadow/viewonce/<account>/` and
 `<remote>:Shadow/deleted/<account>/`, with the message details kept in the local `index.json`.
 
 Uploads are only marked done after rclone exits successfully. Cleanup removes the local copy after

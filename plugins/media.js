@@ -1,7 +1,7 @@
 // Stickers and media tools.
 import config from '../config.js'
 import { imageToSticker, videoToSticker, stickerToImage, addExif } from '../lib/sticker.js'
-import { capture, get, ensureMedia, resend, contentOf, hasMedia, allSaved, cloudFirst, whereLine, clearSaved, chatSkipped } from '../lib/viewonce.js'
+import { capture, get, ensureMedia, resend, contentOf, hasMedia, allSaved, accountIds, cloudFirst, whereLine, clearSaved, chatSkipped } from '../lib/viewonce.js'
 import { allDeleted, ensureDeletedMedia, contentOf as deletedContentOf, clearDeletedMedia } from '../lib/deleted.js'
 import { cloudEnabled, listTree, remotePath, downloadBuffer, clearCount, clearCloud, megaNative } from '../lib/cloud.js'
 
@@ -226,6 +226,78 @@ export const commands = [
       }
       ctx.db.settings().antivv = v; ctx.db.save()
       return ctx.reply(v === 'off' ? '✅ Auto view-once turned off.' : `✅ Auto view-once on: view-once messages will be ${v === 'p' ? 'downloaded, saved and sent to you privately as a normal photo/video' : 're-posted in the same chat'} automatically — no need to reply ${config.PREFIX}vv.\nWorks only where WhatsApp gives this linked device the media.`)
+    },
+  },
+  {
+    // Every connected number can pull back the view-once media saved for the number it is
+    // using — from this computer's index or anywhere in the cloud archive under that
+    // account. Media always goes privately to whoever asked, never into a group.
+    name: 'fetch', aliases: ['pull'], ...M, owner: true,
+    usage: '[count|all]',
+    short: "Pull this number's saved view-once media",
+    desc: 'Owner only: each connected number pulls the view-once photos/videos/voice notes saved for the number running it (including copies in the cloud), sent to you privately. Add a number for only that many (max 100), or "all" for everything',
+    async run(ctx) {
+      const accounts = accountIds(ctx.sock)
+      // ctx.sock.shadow is always set in the real bot; fall back to the session id if not
+      if (!accounts.length) accounts.push(String(ctx.shadow?.id || 'main'))
+      const want = new Set(accounts)
+      // show the phone number when we know it ("main" is only this session's internal id)
+      const label = String(ctx.shadow?.number || ctx.sock?.shadow?.number || accounts.find((a) => /^\d+$/.test(a)) || accounts[0] || 'main')
+        .split('@')[0].split(':')[0]
+      const words = ctx.args.map((a) => String(a).toLowerCase())
+      const asked = Number(words.find((a) => /^\d+$/.test(a)))
+      const everything = words.includes('all')
+      const LIMIT = everything ? Infinity : Number.isFinite(asked) && asked > 0 ? Math.min(100, Math.floor(asked)) : 50
+
+      const items = allSaved(accounts).map((e) => ({ ...e, source: 'vv' }))
+      // add files in this number's cloud folders that this computer's index does not know
+      // (uploaded from another computer, or after the local index was cleared)
+      let cloudNote = ''
+      if (cloudEnabled()) {
+        await ctx.react('⏳')
+        const known = new Set(items.map((e) => e.cloud).filter(Boolean))
+        const r = await cloudOnly('vv', known)
+        if (r.ok) items.push(...r.items.filter((e) => want.has(String(e.account))))
+        else cloudNote = '\n⚠️ Could not read the cloud archive, showing this server only.'
+      }
+      const all = items.sort((a, b) => (b.at || 0) - (a.at || 0))
+      if (!all.length) return ctx.reply(`🗄️ No view-once media saved for this number (${label}).`)
+
+      const batch = Number.isFinite(LIMIT) ? all.slice(0, LIMIT) : all
+      const fromCloud = batch.filter((e) => e.remoteOnly || (!e.file && e.cloud)).length
+      // always the requester's own chat, so running this in a group never leaks media there
+      const to = ctx.fromMe
+        ? ctx.sock.user.id.split(':')[0] + '@s.whatsapp.net'
+        : ctx.senderNumber ? ctx.senderNumber + '@s.whatsapp.net' : ctx.chat
+      await ctx.reply(
+        `☁️ *Fetch* — ${label}\n👀 View-once saved: *${all.length}*` +
+        (fromCloud ? ` · ${fromCloud} from the cloud` : '') + cloudNote +
+        (all.length > batch.length ? `\nSending the ${batch.length} most recent to you privately (${config.PREFIX}fetch all for everything)…` : '\nSending them to you privately…'))
+
+      let sent = 0, missing = 0, failed = 0, streak = 0
+      for (const e of batch) {
+        const who = String(e.from || 'unknown').split('@')[0].split(':')[0]
+        const when = new Date(e.at || Date.now()).toLocaleString('en-GB', { timeZone: config.TIMEZONE })
+        const buf = await (e.remoteOnly ? downloadBuffer(e.cloud) : ensureMedia(ctx.sock, e)).catch(() => null)
+        if (!buf?.length) { missing++; continue }
+        const cap = `👀 View-once\n👤 ${who}\n🕒 ${when}${e.caption ? `\n📝 ${e.caption}` : ''}`
+        try {
+          await ctx.sock.sendMessage(to, contentOf(e, buf, cap))
+          sent++
+          streak = 0
+        } catch {
+          failed++
+          // WhatsApp is likely rate-limiting. Stop instead of hammering it with the rest.
+          if (++streak >= 3) break
+        }
+        await new Promise((r) => setTimeout(r, 600))
+      }
+      const left = batch.length - sent - missing - failed
+      const notes = []
+      if (missing) notes.push(`${missing} item${missing === 1 ? ' is' : 's are'} no longer available`)
+      if (failed) notes.push(`${failed} could not be sent`)
+      if (left > 0) notes.push(`${left} left for next time`)
+      return ctx.reply(`✅ Fetched ${sent} item${sent === 1 ? '' : 's'} privately.${notes.length ? `\n${notes.join(', ')}.` : ''}`)
     },
   },
   {

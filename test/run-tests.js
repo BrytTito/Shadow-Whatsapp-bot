@@ -233,6 +233,66 @@ await test('.storage sends deleted messages privately, never into the group', as
 await test('.storage alone is view-once only', async () => {
   assert.doesNotMatch(await send('.storage', { from: OWNER }), /deleted/i)
 })
+await test('.fetch is owner-only and each number only pulls its own media', async () => {
+  const { openDb } = await import('../lib/db.js')
+  const { accountIds, capture, saveIndex } = await import('../lib/viewonce.js')
+  assert.match(await send('.fetch', { from: MEMBER }), /Only the owner/)
+
+  const mainFile = path.join(TMP, 'fetch-main.json')
+  const pairedFile = path.join(TMP, 'fetch-paired.json')
+  fs.rmSync(mainFile, { force: true }); fs.rmSync(pairedFile, { force: true })
+  // the real main session: internal id "main", connected phone number in shadow.number
+  const mainSock = { ...sock, shadow: { id: 'main', isMain: true, number: '233500000009', owners: [], db: openDb(mainFile) } }
+  const pairedSock = { ...sock, shadow: { id: '233500000005', isMain: false, number: '233500000005', owners: ['233500000005'], db: openDb(pairedFile) } }
+  assert.deepEqual(accountIds(mainSock), ['main', '233500000009'])
+  assert.deepEqual(accountIds(pairedSock), ['233500000005'])
+
+  // one entry filed under "main" (new saves) and one under the phone number (older
+  // saves) both belong to the main number; the paired number has its own entry
+  const seed = (base, shadowId, id, bytes) => {
+    const e = capture({ ...base, shadow: { ...base.shadow, id: shadowId } }, {
+      key: { remoteJid: GROUP, id, participant: MEMBER },
+      message: { viewOnceMessageV2: { message: { imageMessage: { viewOnce: true, caption: bytes } } } },
+    }, { download: false })
+    const dir = path.join(process.env.SAVED_DIR, 'viewonce', String(e.account))
+    fs.mkdirSync(dir, { recursive: true })
+    e.file = path.join(dir, `${id}.jpg`)
+    fs.writeFileSync(e.file, Buffer.from(bytes))
+  }
+  seed(mainSock, 'main', 'FETCH-M1', 'main-number-media')
+  seed(mainSock, '233500000009', 'FETCH-N1', 'older-number-media')
+  seed(pairedSock, '233500000005', 'FETCH-P1', 'paired-number-media')
+  saveIndex()
+
+  // main number with a count: one private item, header lists both saves
+  sent = []
+  await handleMessage(mainSock, msg('.fetch 1', { from: OWNER }))
+  const header = sent.find((s) => s.content.text && /Fetch/.test(s.content.text))
+  assert.ok(header, 'sends a fetch header')
+  assert.match(header.content.text, /Fetch.*233500000009/)
+  assert.match(header.content.text, /View-once saved: \*2\*/) // "main" + phone number entries
+  assert.match(sent.find((s) => s.content.text && /Fetched/.test(s.content.text))?.content.text || '', /Fetched 1 item privately/)
+  assert.ok(!sent.some((s) => s.jid === GROUP && (s.content.image || s.content.video)), 'never posts media into a group')
+
+  // main number pulls all: both of its entries, private, never the paired one
+  sent = []
+  await handleMessage(mainSock, msg('.fetch', { from: OWNER }))
+  const mainMedia = sent.filter((s) => s.jid === OWNER && s.content.image)
+  const mainBytes = mainMedia.map((s) => s.content.image.toString()).sort()
+  assert.deepEqual(mainBytes, ['main-number-media', 'older-number-media'])
+  assert.ok(!sent.some((s) => s.content.image?.toString().includes('paired-number-media')))
+
+  // the paired number pulls only its own media, to its own private chat
+  sent = []
+  await handleMessage(pairedSock, msg('.fetch', { from: '233500000005@s.whatsapp.net' }))
+  const pairedHeader = sent.find((s) => s.content.text && /Fetch/.test(s.content.text))
+  assert.match(pairedHeader.content.text, /Fetch.*233500000005/)
+  assert.match(pairedHeader.content.text, /View-once saved: \*1\*/)
+  const pairedMedia = sent.filter((s) => s.jid === '233500000005@s.whatsapp.net' && s.content.image)
+  assert.equal(pairedMedia.length, 1)
+  assert.equal(pairedMedia[0].content.image.toString(), 'paired-number-media')
+  assert.ok(!sent.some((s) => /main-number-media|older-number-media/.test(s.content.image?.toString() || '')), 'never sees the main number media')
+})
 await test('.cloud reports when it is off and refuses to sync', async () => {
   const t = await send('.cloud', { from: OWNER })
   assert.match(t, /Cloud archive/)
