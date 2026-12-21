@@ -74,7 +74,7 @@ await test(`loads ${count} commands`, () => assert.ok(count >= 40))
 await test('menu lists categories', async () => {
   const t = await send('.menu')
   assert.ok(sent[0].content.image || sent[0].content.text) // picture + caption when media/menu.jpg exists
-  for (const c of ['GENERAL', 'GROUP', 'PROTECTION', 'MEDIA', 'TOOLS', 'AI', 'FUN']) assert.match(t, new RegExp(c))
+  for (const c of ['GENERAL', 'GROUP', 'PROTECTION', 'MEDIA', 'AI']) assert.match(t, new RegExp(c))
 })
 await test('menu still has its picture when MENU_IMAGE points to a missing file', async () => {
   const config = (await import('../config.js')).default
@@ -154,19 +154,6 @@ await test('welcome on + message on join', async () => {
   assert.equal(sent[0].content.text, 'Hey @233500000003, welcome to Test Group (3)')
 })
 
-await test('afk set, notice, and return', async () => {
-  await send('.afk sleeping', { from: ADMIN })
-  assert.match(await send('hey', { from: MEMBER, mentions: [ADMIN] }), /AFK.*sleeping/)
-  assert.match(await send('back', { from: ADMIN }), /Welcome back/)
-})
-await test('filters reply and stop', async () => {
-  await send('.filter hi | Hello from Shadow', { from: ADMIN })
-  assert.equal(await send('Hi', { from: MEMBER }), 'Hello from Shadow')
-  await send('.stop hi', { from: ADMIN })
-  assert.equal(await send('hi', { from: MEMBER }), '')
-})
-await test('poll', async () => { await send('.poll Food? | Jollof | Waakye'); assert.deepEqual(sent[0].content.poll.values, ['Jollof', 'Waakye']) })
-await test('fancy text', async () => assert.match(await send('.fancy Shadow'), /𝗦𝗵𝗮𝗱𝗼𝘄/))
 await test('ai without key explains', async () => assert.match(await send('.ai hello'), /GEMINI_API_KEY/))
 
 await test('private mode blocks others, owner still works', async () => {
@@ -372,21 +359,6 @@ await test('antivv p/g/off toggles and ignores view-once without media', async (
 })
 
 // ---------- new command pack ----------
-await test('calc does arithmetic without eval', async () => {
-  assert.match(await send('.calc 2*(3+4)'), /= 14/)
-  assert.match(await send('.calc 10/0'), /divide by zero/)
-  assert.match(await send('.calc'), /something to calculate/)
-})
-
-await test('remind parses times and stores reminders', async () => {
-  const { parseWhen, human } = await import('../lib/reminders.js')
-  assert.deepEqual(parseWhen('1h30m drink water'), { ms: 5400000, text: 'drink water' })
-  assert.equal(parseWhen('soon'), null)
-  assert.equal(human(5400000), '1h 30m')
-  assert.match(await send('.remind 2h stretch', { from: ADMIN }), /remind you in 2h/)
-  assert.match(await send('.remind soon', { from: ADMIN }), /Units/)
-})
-
 await test('ban / banlist / unban', async () => {
   await send('.ban', { from: ADMIN, mentions: [MEMBER] })
   assert.ok(db.group(GROUP).bans.includes('233500000003'))
@@ -461,30 +433,6 @@ await test('warnlimit changes the kick threshold', async () => {
   assert.match(await send('.warn one', { from: ADMIN, mentions: [MEMBER] }), /1\/2/)
   assert.match(await send('.warn two', { from: ADMIN, mentions: [MEMBER] }), /removed/)
   await send('.warnlimit off', { from: ADMIN })
-})
-
-await test('notes save, read, list and delete', async () => {
-  assert.match(await send('.note address | 12 Main St', { from: ADMIN }), /Saved note/)
-  assert.match(await send('.note address', { from: MEMBER }), /12 Main St/)
-  assert.match(await send('.note', { from: MEMBER }), /address/)
-  assert.match(await send('.note del address', { from: ADMIN }), /removed/)
-  assert.match(await send('.note address', { from: MEMBER }), /No note/)
-})
-
-await test('define asks for a word', async () => {
-  assert.match(await send('.define'), /define serendipity/)
-})
-
-await test('qr sends a png image', async () => {
-  await send('.qr hello world')
-  assert.ok(Buffer.isBuffer(sent[0].content.image))
-  assert.equal(sent[0].content.image.slice(1, 4).toString(), 'PNG')
-})
-
-await test('save and tovn ask for media', async () => {
-  assert.match(await send('.save'), /Reply to a photo/)
-  assert.match(await send('.tovn'), /Reply to a voice note/)
-  assert.match(await send('.toaudio'), /Reply to a voice note/)
 })
 
 await test('stats shows counters for the owner', async () => {
@@ -605,33 +553,6 @@ await test('autosave sends the owner a copy of each new status', async () => {
   } finally { timing.gap = gap }
 })
 
-await test('save <number> sends that person\'s current statuses', async () => {
-  const { noteStatus, timing } = await import('../lib/status.js')
-  const gap = timing.gap
-  timing.gap = 1
-  const main = { id: 'main' }
-  const now = Math.floor(Date.now() / 1000)
-  const post = (id, text, who, at = now) => noteStatus(main, { key: { remoteJid: 'status@broadcast', id, ...who }, messageTimestamp: at, message: { conversation: text } })
-  try {
-    assert.match(await send('.save 233500000003', { from: OWNER }), /not seen a status/)
-    post('p2', 'second', { participant: MEMBER }, now - 5)
-    post('p1', 'first', { participant: MEMBER_LID, participantAlt: MEMBER }, now - 50)
-    post('p3', 'other person', { participant: ADMIN })
-    post('p4', 'too old', { participant: MEMBER }, now - 90000)
-    post('p5', 'hidden number', { participant: '777@lid' })
-    post('p6', 'removed', { participant: MEMBER })
-    noteStatus(main, { key: { remoteJid: 'status@broadcast', id: 'r1', participant: MEMBER }, message: { protocolMessage: { type: 0, key: { id: 'p6' } } } })
-    assert.match(await send('.save 233500000003', { from: ADMIN }), /Only numbers connected/); assert.equal(sent.length, 1)
-    assert.match(await send('.save 0500000003', { from: OWNER }), /country code/)
-    assert.match(await send('.save 23350000003', { from: OWNER }), /has 11 digits/); assert.equal(sent.length, 1)
-    assert.match(await send('.save +233 50 000 0003', { from: OWNER }), /Sent 2 to your private chat/)
-    const got = sent.filter((s) => s.jid === OWNER).map((s) => s.content.text)
-    assert.equal(got.length, 2); assert.match(got[0], /first/); assert.match(got[1], /second/)
-    sock.signalRepository = { lidMapping: { getPNForLID: async (l) => (l === '777@lid' ? '233500000055:0@s.whatsapp.net' : null), getLIDForPN: async () => null } }
-    assert.match(await send('.save 233500000055', { from: OWNER }), /Sent 1 to/)
-  } finally { timing.gap = gap; delete sock.signalRepository }
-})
-
 await test('every connected number can use .autosave and .save for itself', async () => {
   const { sessions } = await import('../lib/sessions.js')
   const { noteStatus, timing } = await import('../lib/status.js')
@@ -647,13 +568,8 @@ await test('every connected number can use .autosave and .save for itself', asyn
     await type('.autosave on')
     assert.match(sent[0].content.text, /Auto-save status \*on/)
     assert.equal(account.db.settings().autosave, true); assert.ok(!db.settings().autosave)
-    noteStatus(account, { key: { remoteJid: 'status@broadcast', id: 'q1', participant: MEMBER }, message: { conversation: 'hello there' } })
-    await type('.save 233500000003')
-    const copy = sent.find((s) => /hello there/.test(s.content.text))
-    assert.equal(copy.jid, ADMIN) // to their own chat, not the main owner's
     // the main Shadow reads the same group: it stays quiet instead of refusing them
     assert.equal(await send('.autosave on', { from: ADMIN }), '')
-    assert.equal(await send('.save 233500000003', { from: ADMIN }), '')
     account.status = 'offline'
     assert.match(await send('.autosave on', { from: ADMIN }), /Only numbers connected/)
   } finally { sessions.delete(id); timing.gap = gap }
@@ -993,30 +909,6 @@ await test('imagine makes pictures for free, with a backup service', async () =>
     Object.assign(timing, saved.timing)
     globalThis.fetch = saved.fetch
   }
-})
-
-await test('trivia, answer and leaderboard', async () => {
-  const { pending } = await import('../plugins/fun.js')
-  await send('.trivia', { from: MEMBER })
-  assert.match(sent[0].content.text, /Trivia/)
-  const q = pending.get(GROUP)
-  assert.ok(q, 'question pending')
-  const right = 'ABCD'[q.answer]
-  const wrong = 'ABCD'[(q.answer + 1) % 4]
-  assert.match(await send(wrong, { from: OWNER }), /Not quite/)
-  assert.match(await send(right, { from: OWNER }), /Correct/)
-  assert.match(await send('.top', { from: MEMBER }), /Tester/)
-})
-
-await test('wouldyourather and neverhaveiever', async () => {
-  assert.match(await send('.wouldyourather'), /Would you rather/)
-  assert.match(await send('.nhie'), /Never have I ever/)
-})
-
-await test('joke tells a joke', async () => {
-  const t = await send('.joke')
-  assert.match(t, /😂/)
-  assert.ok(t.length > 20)
 })
 
 // ---------- key storage ----------

@@ -6,11 +6,16 @@ import util from 'node:util'
 import config from './config.js'
 import { loadPlugins } from './lib/handler.js'
 import { startAll, sessions, registered } from './lib/sessions.js'
-import { startReminders } from './lib/reminders.js'
+import sharp from 'sharp'
 import { ensureRclone } from './lib/cloud.js'
 import { runCleanup, relieveDiskPressure, emergencyCleanup, rotateLog, freeMB } from './lib/cleanup.js'
 
 const started = Date.now()
+
+// Small hosts kill the whole bot when it runs out of memory, and the panel then restarts it.
+// sharp (stickers/images) keeps a big cache and one worker per CPU by default: turn that down.
+sharp.cache(false)
+sharp.concurrency(1)
 
 // also write everything shown in the window to logs/shadow.log (handy for fixing problems).
 // Trim it first: on a full disk an unbounded log is the first thing that must go.
@@ -71,7 +76,6 @@ if (config.PAIR_NUMBER && (config.PAIR_NUMBER.startsWith('0') || config.PAIR_NUM
 const n = await loadPlugins()
 console.log(`🖤 ${config.BOT_NAME} starting — ${n} commands loaded`)
 await startAll()
-startReminders()
 
 // keep the disk tidy while running: a full pass every 6 hours, and a check every minute
 // that switches to auto-clean as soon as the drive reaches CACHE_CLEAN_AT_PERCENT (99%).
@@ -81,6 +85,28 @@ setInterval(
     .catch((e) => console.error('[cleanup] disk check failed:', e.message)),
   60_000,
 ).unref()
+
+// A single bad message or broken file must never take Shadow down: before this handler
+// existed, any stray error thrown outside a command killed the process and the host restarted
+// it (the "keeps shutting down and restarting" loop). Log it and carry on instead.
+process.on('uncaughtException', (e) => {
+  if (e?.code === 'ENOSPC') {
+    console.error('crash avoided: disk is full — freeing space:', e?.message || e)
+    emergencyCleanup({ activeIds: activeIds(), keepIds: keepIds() }).catch(() => {})
+    return
+  }
+  console.error('crash avoided:', e?.stack || e?.message || e)
+})
+
+// memory note in the log every 15 minutes, so the next restart can be traced to RAM or not
+const mem = () => Math.round(process.memoryUsage().rss / 1048576)
+setInterval(() => console.log(`[memory] ${mem()} MB in use, ${sessions.size} number(s)`), 15 * 60_000).unref()
+for (const sig of ['SIGTERM', 'SIGINT']) {
+  process.on(sig, () => {
+    console.log(`[stop] host sent ${sig} after ${Math.round((Date.now() - started) / 60000)} min (memory ${mem()} MB)`)
+    process.exit(0)
+  })
+}
 
 process.on('unhandledRejection', (e) => {
   if (e?.code === 'ENOSPC') {
