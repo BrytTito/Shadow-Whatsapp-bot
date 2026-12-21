@@ -194,10 +194,8 @@ back with `DEVICE=web` — everything except view-once still works.
 - `.setrules` saves the rules; every new member gets them in a private message. `.rules` shows them.
 - `.report` (reply to a message) forwards it privately to the group admins and the owner.
 
-## Reminders, notes and backups
+## Backups and broadcasts
 
-- `.remind 1h30m stretch` is stored in `data/reminders.json`, so it still fires after a restart.
-- `.note address | 12 Main St`, then `.note address` to read it; `.note` lists every note.
 - `.backup` sends a zip of the `data/` folder. Reply to that zip with `.restore` to load it back.
   Shadow restarts itself, so run it with `start-shadow.bat` for the restart to happen.
 - `.broadcast message` (or reply to a photo/video) sends to every group Shadow is in. Only the main
@@ -259,11 +257,6 @@ photos: YouTube, TikTok, Instagram, Facebook, Snapchat, X, Threads, Pinterest, R
 The free plan has a daily allowance. When it runs out, or with no Cloudflare account, Shadow uses AI Horde
 (slower). The prompt is sent to those services, so do not put private details in it. If your Gemini key
 has billing on, set `AI_IMAGE_MODEL` (e.g. `gemini-3.1-flash-image`) to use Gemini first.
-
-## Fun
-
-`.joke` tells a random clean joke. `.truth`, `.dare`, `.trivia`, `.wouldyourather` and
-`.neverhaveiever` keep a chat lively.
 
 ## Safety
 
