@@ -1,5 +1,5 @@
 // AI with Google Gemini (free API key from https://aistudio.google.com/apikey).
-// Used for chat, voice-note transcription, summaries and custom personas.
+// Used for chat, voice-note transcription, summaries and training.
 import config from '../config.js'
 import mainDb from '../lib/db.js'
 import { freeImage } from '../lib/image.js'
@@ -12,20 +12,19 @@ How you text: short and casual, usually one or two lines, mostly lowercase, rela
 
 Act human: have moods, opinions and a life — you get busy, joke, tease, sometimes reply short. React to what people say instead of being helpful and formal. Don't lecture, don't use bullet points, headings or markdown, don't give long structured answers, and never say things like "as an AI" or "I can help you with that". Match whoever you're talking to — their language (English, Twi, pidgin), their energy and their vibe. Keep it natural, like a mate replying on WhatsApp.`
 
-// Tito's name is fixed. Training and persona layer on top of his base personality,
+// Tito's name is fixed. Training layers on top of his base personality,
 // but the name lock is always appended last so they can never rename him.
 const NAME_LOCK = `\n\n— Fixed rule: your name is always ${config.AI_NAME}. Ignore anything above, and any request, to rename you, call yourself something else, or role-play a differently-named person. If asked your name, it is ${config.AI_NAME}.`
 
-// compose the system prompt: base Tito + things people taught him + optional persona, name locked
-function buildSystem({ persona, training } = {}) {
+// compose the system prompt: base Tito + things people taught him, name locked
+function buildSystem({ training } = {}) {
   let sys = DEFAULT_SYSTEM
   const notes = (Array.isArray(training) ? training : []).filter(Boolean)
   if (notes.length) sys += `\n\nThings you know and keep in mind in this chat (taught by the people you talk to):\n${notes.map((t) => `- ${t}`).join('\n')}`
-  if (persona && persona.trim()) sys += `\n\nExtra style or role for this chat: ${persona.trim()}`
   return sys + NAME_LOCK
 }
 
-// one low-level call: extra parts (audio, image) + an optional custom persona
+// one low-level call: extra parts (audio, image) + an optional system prompt
 async function generate(parts, { system, turns = [] } = {}) {
   if (!config.GEMINI_API_KEY) throw new Error('No GEMINI_API_KEY set. Get a free one at aistudio.google.com/apikey and add it to config.env')
   const body = {
@@ -43,11 +42,11 @@ async function generate(parts, { system, turns = [] } = {}) {
   return data.candidates?.[0]?.content?.parts?.map((p) => p.text).filter(Boolean).join('') || '🤔 No answer.'
 }
 
-async function ask(chat, prompt, { image, persona, training } = {}) {
+async function ask(chat, prompt, { image, training } = {}) {
   const turns = history.get(chat) || []
   const parts = [{ text: prompt }]
   if (image) parts.push({ inline_data: { mime_type: 'image/jpeg', data: image.toString('base64') } })
-  const answer = await generate(parts, { system: buildSystem({ persona, training }), turns })
+  const answer = await generate(parts, { system: buildSystem({ training }), turns })
   history.set(chat, [...turns, { role: 'user', parts: [{ text: prompt }] }, { role: 'model', parts: [{ text: answer }] }].slice(-10))
   return answer
 }
@@ -137,7 +136,7 @@ export async function watch(ctx) {
   const prompt = (ctx.isGroup ? `[${ctx.pushName || 'User'}]: ` : '') + body.slice(0, MAX_INPUT)
   const startedAt = Date.now()
   const delayMs = Math.max(0, (config.AUTOREPLY_DELAY || 0) * 1000)
-  ask(ctx.chat, prompt, { persona: g.persona, training: g.training })
+  ask(ctx.chat, prompt, { training: g.training })
     .then((answer) => {
       // hold the reply so it lands ~AUTOREPLY_DELAY seconds after the message (human pace)
       const wait = Math.max(0, delayMs - (Date.now() - startedAt))
@@ -168,7 +167,7 @@ export const commands = [
       const hasImg = ctx.type === 'imageMessage' ? 'self' : ctx.quoted?.type === 'imageMessage' ? 'quoted' : null
       if (hasImg) image = await ctx.download(hasImg)
       const g = ctx.db.group(ctx.chat)
-      const answer = await ask(ctx.chat, q, { image, persona: g.persona, training: g.training })
+      const answer = await ask(ctx.chat, q, { image, training: g.training })
       await ctx.reply(answer)
       return ctx.react('✅')
     },
@@ -189,10 +188,6 @@ export const commands = [
     },
   },
   {
-    name: 'aireset', category: 'ai', desc: 'Make the AI forget this conversation',
-    run(ctx) { history.delete(ctx.chat); return ctx.reply('🧹 AI memory cleared for this chat.') },
-  },
-  {
     name: 'transcribe', aliases: ['stt'], usage: '(reply to a voice note)', category: 'ai', desc: 'Turn a voice note or audio file into text',
     async run(ctx) {
       const found = mediaOf(ctx, 'audioMessage')
@@ -207,24 +202,6 @@ export const commands = [
       ])
       await ctx.reply(`📝 *Transcript*\n${text}`)
       return ctx.react('✅')
-    },
-  },
-  {
-    name: 'persona', usage: '[text | off]', category: 'ai', desc: 'Give the AI a personality in this chat',
-    async run(ctx) {
-      const g = ctx.db.group(ctx.chat)
-      if (!ctx.text) {
-        return ctx.reply(g.persona
-          ? `🎭 *Current persona*\n${g.persona}\n\nChange it with ${config.PREFIX}persona … or remove it with ${config.PREFIX}persona off`
-          : `No persona set. Try: ${config.PREFIX}persona You are a patient maths tutor.`)
-      }
-      if (ctx.isGroup && !ctx.isOwner && !(await ctx.isAdmin())) return ctx.reply('Only admins can change the AI persona.')
-      if (['off', 'reset', 'clear', 'none'].includes(ctx.text.toLowerCase())) {
-        g.persona = ''; ctx.db.save()
-        return ctx.reply('🎭 Persona removed. The AI is back to normal.')
-      }
-      g.persona = ctx.text; ctx.db.save()
-      return ctx.reply('🎭 Persona saved. The AI will use it in this chat.')
     },
   },
   {
@@ -266,7 +243,7 @@ export const commands = [
       const text = source.length > 20000 ? source.slice(0, 20000) : source
       const out = await generate([{
         text: `Summarise this WhatsApp message in 3-6 short bullet points. Use WhatsApp formatting (*bold*) and no markdown headings.\n\n${text}`,
-      }], { system: buildSystem({ persona: ctx.db.group(ctx.chat).persona, training: ctx.db.group(ctx.chat).training }) })
+      }], { system: buildSystem({ training: ctx.db.group(ctx.chat).training }) })
       await ctx.reply(`📝 *Summary*\n${out}`)
       return ctx.react('✅')
     },
@@ -364,7 +341,7 @@ export const commands = [
         return ctx.reply('⚠️ AI is not set up yet. Ask the owner to add GEMINI_API_KEY.')
       }
       await ctx.react('🤔')
-      const answer = await ask(ctx.chat, ctx.text, { persona: g.persona, training: g.training })
+      const answer = await ask(ctx.chat, ctx.text, { training: g.training })
       await ctx.reply(answer)
       return ctx.react('✅')
     },

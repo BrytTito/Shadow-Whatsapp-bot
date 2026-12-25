@@ -1,4 +1,4 @@
-// Group protection: anti-link, anti-flood, anti-tag, warnings, welcome and goodbye messages.
+// Group protection: anti-link, anti-flood, anti-tag, warnings, welcome messages.
 import config from '../config.js'
 
 const G = { category: 'protection', group: true, admin: true }
@@ -226,7 +226,5 @@ export const commands = [
     },
   },
   { name: 'welcome', desc: 'Greet new members', ...onOff('welcome', 'Welcome') },
-  { name: 'goodbye', desc: 'Say bye when members leave', ...onOff('goodbye', 'Goodbye') },
   { name: 'setwelcome', desc: 'Set the welcome message', ...setText('welcomeText', 'Welcome') },
-  { name: 'setgoodbye', desc: 'Set the goodbye message', ...setText('goodbyeText', 'Goodbye') },
 ]

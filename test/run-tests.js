@@ -18,7 +18,7 @@ process.env.GEMINI_API_KEY = '' // tests must never call the AI service
 fs.rmSync(TMP, { recursive: true, force: true })
 
 const { loadPlugins, handleMessage, commandList, rememberSent } = await import('../lib/handler.js')
-const { imageToSticker, videoToSticker, stickerToImage, stickerToVideo } = await import('../lib/sticker.js')
+const { imageToSticker, videoToSticker, stickerToImage } = await import('../lib/sticker.js')
 const { onParticipants } = await import('../lib/events.js')
 const db = (await import('../lib/db.js')).default
 
@@ -47,7 +47,6 @@ const sock = {
   },
   async groupParticipantsUpdate(jid, list, action) { calls.push(['participants', action, list]); return list.map((j) => ({ status: '200', jid: j })) },
   async groupSettingUpdate(jid, s) { calls.push(['setting', s]) },
-  async groupToggleEphemeral(jid, seconds) { calls.push(['ephemeral', seconds]) },
   async groupFetchAllParticipating() { return { [GROUP]: { id: GROUP, subject: 'Test Group' } } },
   async groupInviteCode() { return 'ABCDEF123' },
   async profilePictureUrl() { throw new Error('none') },
@@ -118,11 +117,22 @@ await test('close / open group', async () => {
   await send('.close', { from: ADMIN }); assert.deepEqual(calls[0], ['setting', 'announcement'])
   await send('.open', { from: ADMIN }); assert.deepEqual(calls[0], ['setting', 'not_announcement'])
 })
-await test('tagall mentions everyone', async () => {
-  await send('.tagall meeting now', { from: ADMIN })
+await test('removed commands are gone, and old goodbye / persona settings do nothing', async () => {
+  const { commands } = await import('../lib/handler.js')
+  const gone = ['alive', 'owner', 'persona', 'aireset', 'take', 'steal', 'tovid', 'tovideo', 'tagall', 'admins', 'setname', 'setdesc',
+    'link', 'revoke', 'pin', 'unpin', 'ephemeral', 'disappear', 'goodbye', 'setgoodbye']
+  assert.deepEqual(gone.filter((n) => commands.has(n)), [])
+  const { onParticipants } = await import('../lib/events.js')
+  Object.assign(db.group(GROUP), { goodbye: true, goodbyeText: 'bye @user', persona: 'a pirate' })
+  sent = []
+  await onParticipants(sock, { id: GROUP, action: 'remove', participants: [{ id: MEMBER }] })
+  assert.equal(sent.length, 0)
+})
+await test('hidetag mentions everyone', async () => {
+  await send('.hidetag meeting now', { from: ADMIN })
   assert.equal(sent[0].content.mentions.length, 3); assert.match(sent[0].content.text, /meeting now/)
 })
-await test('group command in DM is refused', async () => assert.match(await send('.tagall', { group: false, from: ADMIN }), /only works in groups/))
+await test('group command in DM is refused', async () => assert.match(await send('.hidetag', { group: false, from: ADMIN }), /only works in groups/))
 
 await test('antilink delete', async () => {
   await send('.antilink delete', { from: ADMIN })
@@ -219,9 +229,6 @@ await test('.storage sends deleted messages privately, never into the group', as
 })
 await test('.storage alone is view-once only', async () => {
   assert.doesNotMatch(await send('.storage', { from: OWNER }), /deleted/i)
-})
-await test('tovid asks for a sticker', async () => {
-  assert.match(await send('.tovid'), /Reply to a sticker/)
 })
 await test('.fetch is owner-only and each number only pulls its own media', async () => {
   const { openDb } = await import('../lib/db.js')
@@ -374,21 +381,6 @@ await test('banned members are removed when they rejoin', async () => {
   assert.equal(calls[0][1], 'remove')
   assert.deepEqual(calls[0][2], [MEMBER])
   db.group(GROUP).bans = []; db.save()
-})
-
-await test('ephemeral sets disappearing messages', async () => {
-  await send('.ephemeral 7d', { from: ADMIN })
-  assert.deepEqual(calls.at(-1), ['ephemeral', 604800])
-  assert.match(await send('.ephemeral off', { from: ADMIN }), /turned off/)
-})
-
-await test('pin and unpin', async () => {
-  const quoted = { participant: MEMBER, stanzaId: 'P1', quotedMessage: { conversation: 'hello' } }
-  await send('.pin', { from: ADMIN, quoted })
-  assert.equal(sent[0].content.pin.id, 'P1')
-  assert.equal(sent[0].content.type, 1)
-  await send('.unpin', { from: ADMIN, quoted })
-  assert.equal(sent[0].content.type, 2)
 })
 
 await test('setrules / rules and a private copy on join', async () => {
@@ -637,14 +629,6 @@ else { console.error('ERROR: no video in this post'); process.exit(1) }
 await test('transcribe and summarise ask for a message', async () => {
   assert.match(await send('.transcribe'), /Reply to a voice note/)
   assert.match(await send('.summarise'), /Reply to the long message/)
-})
-
-await test('persona saves per chat', async () => {
-  assert.match(await send('.persona You are a pirate', { from: ADMIN }), /Persona saved/)
-  assert.equal(db.group(GROUP).persona, 'You are a pirate')
-  assert.match(await send('.persona', { from: MEMBER }), /You are a pirate/)
-  await send('.persona off', { from: ADMIN })
-  assert.equal(db.group(GROUP).persona, '')
 })
 
 await test('autoreply needs owner approval and remembers the chat', async () => {
@@ -973,16 +957,8 @@ if (hasFfmpeg) {
     const img = await stickerToImage(await imageToSticker(png, { pack: 'a', author: 'b' }))
     assert.equal(img.slice(1, 4).toString(), 'PNG')
   })
-  await test('sticker → video', async () => {
-    const mp4 = await stickerToVideo(await imageToSticker(png, { pack: 'a', author: 'b' }))
-    assert.equal(mp4.slice(4, 8).toString(), 'ftyp'); assert.ok(mp4.length > 1000)
-  })
 } else {
-  await test('tovid explains when FFmpeg is missing', async () => {
-    const png = await (await import('sharp')).default({ create: { width: 200, height: 200, channels: 4, background: '#663399' } }).png().toBuffer()
-    await assert.rejects(stickerToVideo(await imageToSticker(png, { pack: 'a', author: 'b' })), /ffmpeg/i)
-  })
-  console.log('… skipping 4 sticker checks (FFmpeg is not installed)')
+  console.log('… skipping 3 sticker checks (FFmpeg is not installed)')
 }
 
 console.log(`\nAll ${passed} tests passed. ${commandList.length} commands.`)

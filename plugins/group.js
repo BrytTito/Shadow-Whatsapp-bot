@@ -1,5 +1,4 @@
-// Group management: kick, add, promote, demote, tagall, hidetag, open/close, link, info,
-// bans, disappearing messages, pinned messages, rules and reports.
+// Group management: kick, add, promote, demote, hidetag, open/close, info, bans, rules and reports.
 import config from '../config.js'
 import { findParticipant } from '../lib/context.js'
 
@@ -39,15 +38,6 @@ export const commands = [
   { name: 'promote', usage: '@user', desc: 'Make someone an admin', ...ADMIN, run: (c) => act(c, 'promote', 'Promoted') },
   { name: 'demote', usage: '@user', desc: 'Remove someone as admin', ...ADMIN, run: (c) => act(c, 'demote', 'Demoted') },
   {
-    name: 'tagall', usage: '[message]', desc: 'Mention everyone in a list', ...G, admin: true,
-    async run(ctx) {
-      const meta = await ctx.meta()
-      const jids = meta.participants.map((p) => p.id)
-      const t = `📢 *${ctx.text || 'Attention everyone!'}*\n\n` + jids.map((j) => '➤ ' + at(j)).join('\n')
-      return ctx.sock.sendMessage(ctx.chat, { text: t, mentions: jids })
-    },
-  },
-  {
     name: 'hidetag', aliases: ['tag'], usage: 'message', desc: 'Mention everyone without showing the list', ...G, admin: true,
     async run(ctx) {
       const meta = await ctx.meta()
@@ -64,27 +54,6 @@ export const commands = [
     async run(ctx) { await ctx.sock.groupSettingUpdate(ctx.chat, 'not_announcement'); return ctx.reply('🔓 Group open: everyone can send messages.') },
   },
   {
-    name: 'link', desc: "Get the group's invite link", ...G, botAdmin: true,
-    async run(ctx) { return ctx.reply('🔗 https://chat.whatsapp.com/' + (await ctx.sock.groupInviteCode(ctx.chat))) },
-  },
-  {
-    name: 'revoke', desc: 'Reset the invite link', ...ADMIN,
-    async run(ctx) { return ctx.reply('♻️ New link: https://chat.whatsapp.com/' + (await ctx.sock.groupRevokeInvite(ctx.chat))) },
-  },
-  {
-    name: 'setname', usage: 'new name', desc: 'Change the group name', ...ADMIN,
-    async run(ctx) {
-      if (!ctx.text) return ctx.reply('Give the new name.')
-      await ctx.sock.groupUpdateSubject(ctx.chat, ctx.text); return ctx.reply('✅ Name changed.')
-    },
-  },
-  {
-    name: 'setdesc', usage: 'text', desc: 'Change the group description', ...ADMIN,
-    async run(ctx) {
-      await ctx.sock.groupUpdateDescription(ctx.chat, ctx.text || ''); return ctx.reply('✅ Description updated.')
-    },
-  },
-  {
     name: 'ginfo', aliases: ['groupinfo'], desc: 'Show group details', ...G,
     async run(ctx) {
       const m = await ctx.meta(true)
@@ -94,14 +63,6 @@ export const commands = [
         text: `👥 *${m.subject}*\n👤 Members: ${m.participants.length}\n🛡️ Admins: ${admins.map((a) => at(a.id)).join(', ')}\n📅 Created: ${created}\n🔒 ${m.announce ? 'Only admins can send' : 'Everyone can send'}\n\n${m.desc || ''}`,
         mentions: admins.map((a) => a.id),
       })
-    },
-  },
-  {
-    name: 'admins', desc: 'Mention the group admins', ...G,
-    async run(ctx) {
-      const m = await ctx.meta()
-      const admins = m.participants.filter((p) => p.admin).map((p) => p.id)
-      return ctx.reply({ text: '🛡️ Admins:\n' + admins.map(at).join('\n'), mentions: admins })
     },
   },
   {
@@ -156,34 +117,6 @@ export const commands = [
       const bans = ctx.db.group(ctx.chat).bans || []
       if (!bans.length) return ctx.reply('Nobody is banned. 🕊️')
       return ctx.reply('🚫 *Banned here*\n' + bans.map((n) => '+ ' + n).join('\n'))
-    },
-  },
-  {
-    name: 'ephemeral', aliases: ['disappear'], usage: 'off|24h|7d|90d', desc: 'Turn disappearing messages on or off', ...ADMIN,
-    async run(ctx) {
-      const TIMES = { off: 0, '24h': 86400, '7d': 604800, '90d': 7776000 }
-      const v = (ctx.args[0] || '').toLowerCase()
-      if (!(v in TIMES)) return ctx.reply(`Use ${config.PREFIX}ephemeral off / 24h / 7d / 90d`)
-      await ctx.sock.groupToggleEphemeral(ctx.chat, TIMES[v])
-      return ctx.reply(v === 'off' ? '✅ Disappearing messages turned off.' : `✅ New messages disappear after *${v}*.`)
-    },
-  },
-  {
-    name: 'pin', usage: '(reply to a message)', desc: 'Pin a message in this group for 24 hours', ...ADMIN,
-    async run(ctx) {
-      if (!ctx.quoted) return ctx.reply('Reply to the message you want to pin.')
-      const key = { remoteJid: ctx.chat, id: ctx.quoted.id, participant: ctx.quoted.sender, fromMe: false }
-      await ctx.sock.sendMessage(ctx.chat, { pin: key, type: 1, time: 86400 })
-      return ctx.reply('📌 Pinned for 24 hours.')
-    },
-  },
-  {
-    name: 'unpin', usage: '(reply to the pinned message)', desc: 'Remove a pinned message', ...ADMIN,
-    async run(ctx) {
-      if (!ctx.quoted) return ctx.reply('Reply to the pinned message.')
-      const key = { remoteJid: ctx.chat, id: ctx.quoted.id, participant: ctx.quoted.sender, fromMe: false }
-      await ctx.sock.sendMessage(ctx.chat, { pin: key, type: 2, time: 86400 })
-      return ctx.reply('📌 Unpinned.')
     },
   },
   {

@@ -3,18 +3,18 @@
 Your own WhatsApp bot, built from scratch on the open-source [Baileys](https://github.com/WhiskeySockets/Baileys) library.
 Every line is readable, and it only talks to WhatsApp (plus Google Gemini if you turn on AI). No outside session sites.
 
-## Commands (79)
+## Commands (62)
 
 | Category | Commands |
 |---|---|
-| General | menu / help, ping, alive, owner |
+| General | menu / help, ping |
 | Owner | mode, addsudo, delsudo, sudolist, allowai, antidelete (on/chat/off), stats, backup, restore, broadcast, message, autowatch, autolike, autosave, cloud (now / test) |
 | Multi-user | pair, unpair, sessions |
 | System | update (check GitHub), update now (install + restart), reboot |
-| Group | kick, add, promote, demote, tagall, hidetag, close, open, link, revoke, setname, setdesc, ginfo, admins, ban, unban, banlist, ephemeral, pin, unpin, rules, setrules, report, leave |
-| Protection | antilink (off/delete/warn/kick), antiflood, antitag, warn, resetwarn, warnlimit, warns, welcome, goodbye, setwelcome, setgoodbye |
-| Media | sticker (image/GIF/video, `crop`, `pack | author`), take, toimg, tovid (sticker → MP4 video), vv, autovv / antivv (p/g/off, `skip` / `unskip` / `skipped` to leave single chats out: nothing from a skipped chat is saved or uploaded — revealed media is also saved in `saved/viewonce/`), fetch (each connected number pulls its own saved view-once from the server + cloud, privately), storage / vault (main number: view-once, or `deleted` for deleted messages, sent to you privately) |
-| AI | ai (also reads photos), aireset, transcribe, persona, summarise, autoreply, tito, imagine |
+| Group | kick, add, promote, demote, hidetag, close, open, ginfo, ban, unban, banlist, rules, setrules, report, leave |
+| Protection | antilink (off/delete/warn/kick), antiflood, antitag, warn, resetwarn, warnlimit, warns, welcome, setwelcome |
+| Media | sticker (image/GIF/video, `crop`, `pack | author`), toimg, vv, autovv / antivv (p/g/off, `skip` / `unskip` / `skipped` to leave single chats out: nothing from a skipped chat is saved or uploaded — revealed media is also saved in `saved/viewonce/`), fetch (each connected number pulls its own saved view-once from the server + cloud, privately), storage / vault (main number: view-once, or `deleted` for deleted messages, sent to you privately) |
+| AI | ai (also reads photos), transcribe, train, summarise, autoreply, tito, imagine |
 
 Type `.menu` in WhatsApp for the full list, `.help kick` for one command.
 
@@ -189,8 +189,6 @@ back with `DEVICE=web` — everything except view-once still works.
   `off | delete | warn | kick`.
 - `.warnlimit 3` sets how many warnings this group allows before a removal (the default is
   `WARN_LIMIT` in `config.env`).
-- `.ephemeral 24h` turns on disappearing messages (`off` turns them off).
-- `.pin` / `.unpin` (reply to a message) pin it for 24 hours.
 - `.setrules` saves the rules; every new member gets them in a private message. `.rules` shows them.
 - `.report` (reply to a message) forwards it privately to the group admins and the owner.
 
@@ -204,8 +202,6 @@ back with `DEVICE=web` — everything except view-once still works.
   works for admins of that group and the main owner. Private mode and connected-only still apply.
 - `.autosave on` works for every connected number, not only the main one. It sends you a private copy of every new status that number can see. Each linked
   number has its own switch. Copies go to the chat only, nothing is stored on the server.
-- `.save 233XXXXXXXXX` (any connected number) sends you the statuses that person has up now. Shadow only knows statuses
-  posted since its last restart. Replying to media with `.save` still keeps that file in `saved/media`.
 - `.message text` (or reply to a photo/video) sends a private message to every linked number. Main owner only.
 
 ## AI auto-reply (Tito)

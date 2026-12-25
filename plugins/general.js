@@ -1,5 +1,4 @@
-// Menu, ping, alive, owner, mode.
-import os from 'node:os'
+// Menu, ping, mode.
 import fs from 'node:fs'
 import config from '../config.js'
 import { commandList } from '../lib/handler.js'
@@ -103,19 +102,6 @@ export const commands = [
       const t = Date.now()
       const m = await ctx.reply('🏓 Pinging…')
       await ctx.sock.sendMessage(ctx.chat, { text: `🏓 Pong! ${Date.now() - t} ms`, edit: m.key })
-    },
-  },
-  {
-    name: 'alive', category: 'general', desc: 'Show that Shadow is running',
-    run: (ctx) => ctx.reply(`🖤 *${config.BOT_NAME}* is alive!\n⏱️ Uptime: ${uptime()}\n💾 RAM: ${Math.round(process.memoryUsage().rss / 1048576)} MB\n🖥️ ${os.platform()}`),
-  },
-  {
-    name: 'owner', category: 'general', desc: "Get the owner's contact",
-    async run(ctx) {
-      const num = config.OWNER_NUMBER[0]
-      if (!num) return ctx.reply('No owner number set.')
-      const vcard = `BEGIN:VCARD\nVERSION:3.0\nFN:${config.OWNER_NAME}\nTEL;type=CELL;waid=${num}:+${num}\nEND:VCARD`
-      return ctx.reply({ contacts: { displayName: config.OWNER_NAME, contacts: [{ vcard }] } })
     },
   },
   {
