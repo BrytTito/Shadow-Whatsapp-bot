@@ -46,7 +46,8 @@ export default {
   DATA_FILE: process.env.DATA_FILE || 'data/database.json',
   // 'web' (default) or 'android'. WhatsApp withholds view-once media from web-style
   // linked devices; an Android-style companion still receives it (experimental).
-  // Changing this needs a fresh link: delete session/ and link again.
+  // Set this BEFORE linking; changing it needs a fresh link: delete session/ (and
+  // sessions/<number> for paired numbers) and link again.
   DEVICE: (process.env.DEVICE || 'web').toLowerCase(),
   // disk cache: saved view-once media is deleted automatically once it is older than
   // CACHE_MAX_AGE_DAYS or the folder grows past CACHE_MAX_MB. When the drive is at least

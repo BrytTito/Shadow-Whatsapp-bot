@@ -1,5 +1,6 @@
 // Shadow — a WhatsApp bot built on the open-source Baileys library.
 // Runs the main number from config.env plus any numbers paired with .pair
+import './tools/patch-baileys.mjs' // must run before anything imports baileys
 import http from 'node:http'
 import fs from 'node:fs'
 import util from 'node:util'

@@ -166,19 +166,28 @@ delivered to web-style linked devices** (what Shadow looks like by default). Wha
 only an empty placeholder, and its "resend from phone" request is ignored for this type.
 This is a server-side decision — no code can recover a placeholder.
 
-The one path that still receives the media is linking the bot as an **Android** companion:
+The path that still receives the media is linking the bot as an **Android** companion. Choose
+that **before** linking: WhatsApp records what kind of device a companion is when it is paired,
+so a link made as web stays web even if the style is changed later.
 
 1. Put `DEVICE=android` in `config.env`.
 2. Stop Shadow.
 3. Delete the `session` folder (and `sessions/<number>` for every number added with `.pair`).
+   Any link made before this fix (or with `DEVICE=web`) is web-class and has to be replaced.
 4. Start Shadow again and link it with the QR code or pairing code.
 
+Shadow now pairs **and** logs in with an Android identity. That needs a small local patch to
+Baileys (`tools/patch-baileys.mjs`, applied automatically by `npm install` and again when
+Shadow starts). In WhatsApp > Linked devices the bot should show as **Chrome (Android)**. If
+the old browser/computer entry is still there, unlink it on the phone, delete the session
+folder and link again.
+
 Then view-once media arrives normally, is saved in `saved/viewonce/`, and `.vv` / `antivv`
-work. If WhatsApp only sends a placeholder, `.vv` now says so instead of failing silently.
+work. If WhatsApp only sends a placeholder, `.vv` says so and `logs/shadow.log` records it.
 
 This is experimental: it needs a fresh link, WhatsApp can close the path at any time, and
 WhatsApp **Business** primary accounts may refuse to link as Android. If it refuses, link
-back with `DEVICE=web` — everything except view-once still works.
+back with `DEVICE=web` - everything except view-once still works.
 
 ## Group moderation
 

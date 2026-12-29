@@ -5,7 +5,8 @@
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
-    "test": "node test/run-tests.js"
+    "test": "node test/run-tests.js",
+    "postinstall": "node tools/patch-baileys.mjs"
   },
   "keywords": [],
   "author": "",

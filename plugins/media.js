@@ -193,7 +193,7 @@ export const commands = [
       const buf = await ensureMedia(ctx.sock, picked).catch(() => null)
       if (!buf) {
         const advice = config.DEVICE === 'android'
-          ? 'WhatsApp sent a placeholder instead of the media this time. Ask the sender to resend it.'
+          ? 'WhatsApp sent a placeholder instead of the media. If this number was linked before updating Shadow, delete its session folder and link it again as Android. Otherwise ask the sender to resend it.'
           : 'Since Nov 2026 WhatsApp withholds view-once media from web-style linked devices.\nFix: add DEVICE=android to config.env, delete the session folder and link again (experimental — WhatsApp Business numbers may refuse).'
         return ctx.reply(`😕 No view-once media on this device.\n${advice}`)
       }

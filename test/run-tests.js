@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import assert from 'node:assert/strict'
 import { execSync } from 'node:child_process'
+import { pathToFileURL } from 'node:url'
 
 const TMP = path.join(os.tmpdir(), 'shadow-test-data')
 process.env.DATA_FILE = path.join(TMP, 'database.json')
@@ -937,6 +938,44 @@ await test('keys survive restarts, deletes, a torn write and compaction', async 
   assert.deepEqual(got['111.0'], Buffer.alloc(20_000, 399 % 250))
   assert.equal(got['444.0'].toString(), 'after')
   store.close()
+})
+
+// ---------- Android companion pairing (view-once) ----------
+await test('DEVICE=android pairs and logs in with the Android browser tuple', async () => {
+  const { browserFor } = await import('../lib/sessions.js')
+  const { Browsers } = await import('baileys')
+  const config = (await import('../config.js')).default
+  assert.deepEqual(browserFor('android'), ['Chrome', 'Android', '15'])
+  assert.deepEqual(browserFor('ANDROID'), ['Chrome', 'Android', '15'])
+  assert.deepEqual(browserFor('web'), Browsers.ubuntu('Chrome'))
+  assert.deepEqual(browserFor(), config.DEVICE === 'android' ? ['Chrome', 'Android', '15'] : Browsers.ubuntu('Chrome'))
+})
+
+await test('Baileys patch pairs Android as Chrome (1) and logs in as an Android device', async () => {
+  const { applyPatch } = await import('../tools/patch-baileys.mjs')
+  const { browserFor } = await import('../lib/sessions.js')
+  const { Browsers, proto } = await import('baileys')
+  applyPatch()
+  assert.deepEqual(applyPatch().patched, []) // idempotent: second run changes nothing
+  const fresh = (rel) => import(pathToFileURL(path.resolve('node_modules/baileys', rel)).href + '?patched=' + Date.now() + Math.random())
+  const reg = await fresh('lib/Utils/companion-reg-client-utils.js')
+  assert.equal(reg.getCompanionPlatformId(browserFor('android')), '1') // CHROME, not 9 (OTHER_WEB_CLIENT)
+  assert.equal(reg.getCompanionPlatformId(Browsers.ubuntu('Chrome')), '1')
+  assert.equal(reg.getCompanionPlatformId(['13', 'Android', '']), '9') // stock tuple unchanged
+  if (reg.getPairingCodePlatform) assert.equal(reg.getPairingCodePlatform(browserFor('android')).display, 'Chrome (Android)')
+  const vc = await fresh('lib/Utils/validate-connection.js')
+  const opts = { version: [2, 3000, 1057620564], countryCode: 'US' }
+  const jid = '233500000009:0@s.whatsapp.net'
+  const android = vc.generateLoginNode(jid, { ...opts, browser: browserFor('android') })
+  assert.equal(android.userAgent.device, 'Android')
+  assert.equal(android.userAgent.platform, proto.ClientPayload.UserAgent.Platform.ANDROID)
+  const web = vc.generateLoginNode(jid, { ...opts, browser: browserFor('web') })
+  assert.equal(web.userAgent.device, 'Desktop')
+  assert.equal(web.userAgent.platform, proto.ClientPayload.UserAgent.Platform.WEB)
+  const pkg = JSON.parse(fs.readFileSync('node_modules/baileys/package.json', 'utf8'))
+  if (pkg.version.startsWith('7.2.')) {
+    assert.ok(fs.readFileSync('node_modules/baileys/lib/Socket/socket.js', 'utf8').includes('shadow-patch: Android tuples are browser-first'))
+  }
 })
 
 // stickers need FFmpeg, so only run these checks when it is installed
