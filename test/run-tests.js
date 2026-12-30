@@ -22,6 +22,7 @@ const { loadPlugins, handleMessage, commandList, rememberSent } = await import('
 const { imageToSticker, videoToSticker, stickerToImage } = await import('../lib/sticker.js')
 const { onParticipants } = await import('../lib/events.js')
 const db = (await import('../lib/db.js')).default
+const config = (await import('../config.js')).default
 
 const GROUP = '120363000000000001@g.us'
 const BOT = '233500000001@s.whatsapp.net'
@@ -64,6 +65,12 @@ const msg = (text, { from = MEMBER, alt, group = true, mentions, quoted, fromMe 
     : { conversation: text },
 })
 const send = async (...a) => { sent = []; calls = []; await handleMessage(sock, msg(...a)); return sent.map((s) => s.content.text || s.content.caption || JSON.stringify(Object.keys(s.content))).join('\n') }
+
+const wait = (ms = 40) => new Promise((r) => setTimeout(r, ms))
+const replies = () => sent.map((s) => s.content.text || s.content.caption || (s.content.audio ? `[audio ${s.content.mimetype}]` : '')).filter(Boolean).join('\n')
+const waitFor = async (fn, ms = 1000) => { const end = Date.now() + ms; while (Date.now() < end) { if (fn()) return true; await wait(10) } return false }
+const watchSend = async (text, opts = {}, ms = 50) => { await send(text, opts); await wait(ms); return replies() }
+const geminiJson = (text) => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text }] } }] }), { status: 200 })
 
 let passed = 0
 const test = async (name, fn) => { await fn(); passed++; console.log('✓', name) }
@@ -835,6 +842,487 @@ await test('allowai works for hidden numbers and loosely typed numbers', async (
   // 233 followed by the local 0 is the same number
   assert.match(await send('.allowai 2330500000088', { from: OWNER }), /233500000088 can now switch/)
   assert.match(await send('.allowai del 233500000088', { from: OWNER }), /can no longer/)
+})
+
+await test('slash /help works and /voice toggles per chat', async () => {
+  assert.match(await send('/help ping'), /Check how fast/)
+  assert.match(await send('/help'), /SHADOW/)
+  const saved = db.group(GROUP).voiceReply
+  try {
+    assert.equal(db.group(GROUP).voiceReply, true)
+    assert.match(await send('/voice off', { from: ADMIN }), /are \*off\*/)
+    assert.equal(db.group(GROUP).voiceReply, false)
+    assert.match(await send('/voice on', { from: MEMBER }), /Only group admins/)
+    assert.equal(db.group(GROUP).voiceReply, false)
+    assert.match(await send('/voice', { from: MEMBER }), /Voice replies.*\*off\*/)
+    assert.match(await send('/voice on', { from: OWNER }), /are \*on\*/)
+    assert.equal(db.group(GROUP).voiceReply, true)
+  } finally {
+    db.group(GROUP).voiceReply = saved
+  }
+})
+
+await test('groups need a trigger; private chats answer naturally', async () => {
+  const TG = '120363000000000099@g.us'
+  const DM = '233500000080@s.whatsapp.net'
+  const saved = {
+    key: config.GEMINI_API_KEY, delay: config.AUTOREPLY_DELAY, cooldown: config.AI_COOLDOWN_SECONDS,
+    limit: config.AI_RATE_LIMIT, window: config.AI_RATE_WINDOW_SECONDS, triggers: config.AI_GROUP_TRIGGERS,
+    fetch: globalThis.fetch,
+  }
+  const bodies = []
+  config.GEMINI_API_KEY = 'test-key'
+  config.AUTOREPLY_DELAY = 0
+  config.AI_COOLDOWN_SECONDS = 0
+  config.AI_RATE_LIMIT = 100
+  config.AI_RATE_WINDOW_SECONDS = 60
+  const g = db.group(TG)
+  const gdm = db.group(DM)
+  const prev = { autoReply: g.autoReply, autoReplyBy: g.autoReplyBy, dmAutoReply: gdm.autoReply, dmAutoReplyBy: gdm.autoReplyBy }
+  g.autoReply = true; g.autoReplyBy = 'owner'
+  gdm.autoReply = true; gdm.autoReplyBy = 'owner'; gdm.voiceReply = false
+  globalThis.fetch = async (url, opts) => { bodies.push(JSON.parse(opts.body)); return geminiJson('group answer') }
+  let n = 0
+  const tgMsg = (text, { from = MEMBER, mentions, quoted } = {}) => ({
+    key: { remoteJid: TG, id: 'TG' + (++n), fromMe: false, participant: from },
+    pushName: 'Tester',
+    message: mentions || quoted
+      ? { extendedTextMessage: { text, contextInfo: { mentionedJid: mentions, ...(quoted || {}) } } }
+      : { conversation: text },
+  })
+  const tgSend = async (text, opts = {}) => {
+    sent = []; calls = []
+    await handleMessage(sock, tgMsg(text, opts))
+    await wait(50)
+    return replies()
+  }
+  try {
+    // no trigger: ignored even though auto-reply is on
+    assert.equal(await tgSend('hello everyone'), '')
+    assert.equal(bodies.length, 0)
+    // bot name at the start is stripped from the prompt
+    assert.match(await tgSend('Tito what is two plus two'), /group answer/)
+    assert.match(bodies[0].contents.at(-1).parts[0].text, /^\[Tester\]: what is two plus two$/i)
+    // @mention and reply-to-bot work without a name
+    assert.match(await tgSend('what is up', { mentions: [BOT] }), /group answer/)
+    assert.match(await tgSend('and this', { quoted: { participant: BOT, stanzaId: 'Q1', quotedMessage: { conversation: 'hi' } } }), /group answer/)
+    assert.equal(bodies.length, 3)
+    // trigger list is configurable
+    config.AI_GROUP_TRIGGERS = ['hey shadow']
+    assert.equal(await tgSend('Tito are you there'), '')
+    assert.match(await tgSend('hey shadow are you there'), /group answer/)
+    assert.match(bodies[3].contents.at(-1).parts[0].text, /\[Tester\]: are you there$/)
+    // /ask works as a direct group command too
+    assert.match(await tgSend('/ask quick question'), /group answer/)
+    assert.equal(bodies[4].contents.at(-1).parts[0].text, 'quick question')
+    // private chats do not need a trigger
+    assert.match(await watchSend('hello privately', { from: DM, group: false }), /group answer/)
+    assert.equal(bodies[5].contents.at(-1).parts[0].text, 'hello privately')
+  } finally {
+    Object.assign(config, {
+      GEMINI_API_KEY: saved.key, AUTOREPLY_DELAY: saved.delay, AI_COOLDOWN_SECONDS: saved.cooldown,
+      AI_RATE_LIMIT: saved.limit, AI_RATE_WINDOW_SECONDS: saved.window, AI_GROUP_TRIGGERS: saved.triggers,
+    })
+    globalThis.fetch = saved.fetch
+    Object.assign(db.group(TG), { autoReply: prev.autoReply, autoReplyBy: prev.autoReplyBy })
+    Object.assign(db.group(DM), { autoReply: prev.dmAutoReply, autoReplyBy: prev.dmAutoReplyBy, voiceReply: true })
+  }
+})
+
+await test('conversation history is limited and /reset clears it', async () => {
+  const DM = '233500000081@s.whatsapp.net'
+  const saved = {
+    key: config.GEMINI_API_KEY, delay: config.AUTOREPLY_DELAY, cooldown: config.AI_COOLDOWN_SECONDS,
+    limit: config.AI_RATE_LIMIT, window: config.AI_RATE_WINDOW_SECONDS, history: config.AI_HISTORY_LIMIT,
+    fetch: globalThis.fetch,
+  }
+  const bodies = []
+  config.GEMINI_API_KEY = 'test-key'
+  config.AUTOREPLY_DELAY = 0
+  config.AI_COOLDOWN_SECONDS = 0
+  config.AI_RATE_LIMIT = 100
+  config.AI_RATE_WINDOW_SECONDS = 60
+  config.AI_HISTORY_LIMIT = 2
+  const g = db.group(DM)
+  const prev = { autoReply: g.autoReply, autoReplyBy: g.autoReplyBy, voiceReply: g.voiceReply }
+  g.autoReply = true; g.autoReplyBy = 'owner'; g.voiceReply = false
+  globalThis.fetch = async (url, opts) => { bodies.push(JSON.parse(opts.body)); return geminiJson('answer ' + bodies.length) }
+  try {
+    await watchSend('first', { from: DM, group: false })
+    await watchSend('second', { from: DM, group: false })
+    await watchSend('third', { from: DM, group: false })
+    assert.equal(bodies[0].contents.length, 1)
+    assert.equal(bodies[2].contents.length, 5, 'two saved turns plus the new question')
+    assert.match(await send('/reset', { from: DM, group: false }), /Cleared the recent conversation/i)
+    await watchSend('fourth', { from: DM, group: false })
+    assert.equal(bodies[3].contents.length, 1, 'history cleared')
+    config.AI_HISTORY_LIMIT = 0
+    await watchSend('fifth', { from: DM, group: false })
+    await watchSend('sixth', { from: DM, group: false })
+    assert.equal(bodies[4].contents.length, 1)
+    assert.equal(bodies[5].contents.length, 1, 'zero history keeps no memory')
+  } finally {
+    Object.assign(config, {
+      GEMINI_API_KEY: saved.key, AUTOREPLY_DELAY: saved.delay, AI_COOLDOWN_SECONDS: saved.cooldown,
+      AI_RATE_LIMIT: saved.limit, AI_RATE_WINDOW_SECONDS: saved.window, AI_HISTORY_LIMIT: saved.history,
+    })
+    globalThis.fetch = saved.fetch
+    Object.assign(db.group(DM), prev)
+  }
+})
+
+await test('Gemini rate limits, empty replies, bad keys and long answers are handled', async () => {
+  const DM = '233500000082@s.whatsapp.net'
+  const saved = {
+    key: config.GEMINI_API_KEY, delay: config.AUTOREPLY_DELAY, cooldown: config.AI_COOLDOWN_SECONDS,
+    limit: config.AI_RATE_LIMIT, window: config.AI_RATE_WINDOW_SECONDS, fetch: globalThis.fetch,
+  }
+  const bodies = []
+  let mode = '429'
+  config.GEMINI_API_KEY = 'test-key'
+  config.AUTOREPLY_DELAY = 0
+  config.AI_COOLDOWN_SECONDS = 0
+  config.AI_RATE_LIMIT = 100
+  config.AI_RATE_WINDOW_SECONDS = 60
+  const g = db.group(DM)
+  const prev = { autoReply: g.autoReply, autoReplyBy: g.autoReplyBy, voiceReply: g.voiceReply }
+  g.autoReply = true; g.autoReplyBy = 'owner'; g.voiceReply = false
+  globalThis.fetch = async (url, opts) => {
+    bodies.push(JSON.parse(opts.body))
+    if (mode === '429') return new Response(JSON.stringify({ error: { message: 'quota exceeded' } }), { status: 429 })
+    if (mode === 'empty') return new Response(JSON.stringify({ candidates: [{ content: { parts: [] }, finishReason: 'STOP' }] }), { status: 200 })
+    if (mode === '401') return new Response(JSON.stringify({ error: { message: 'API key not valid' } }), { status: 401 })
+    if (mode === 'long') return geminiJson('word '.repeat(1500).trim())
+    return geminiJson('normal answer')
+  }
+  try {
+    mode = '429'
+    assert.match(await watchSend('hello', { from: DM, group: false }), /too many requests/i)
+    mode = 'ok'
+    assert.match(await watchSend('hello again', { from: DM, group: false }), /normal answer/)
+    assert.equal(bodies[1].contents.length, 1, 'a failed turn is not stored in history')
+    mode = 'empty'
+    assert.match(await watchSend('empty please', { from: DM, group: false }), /did not return an answer/)
+    mode = '401'
+    assert.match(await watchSend('auth please', { from: DM, group: false }), /refused the API key/)
+    mode = 'long'
+    sent = []
+    await handleMessage(sock, msg('long answer please', { from: DM, group: false }))
+    await wait(80)
+    const texts = sent.filter((s) => s.content.text).map((s) => s.content.text)
+    assert.ok(texts.length > 1, 'long answers are split into several WhatsApp messages')
+    assert.ok(texts.every((t) => t.length <= 3500))
+    assert.ok(texts.join(' ').includes('word'))
+  } finally {
+    Object.assign(config, {
+      GEMINI_API_KEY: saved.key, AUTOREPLY_DELAY: saved.delay, AI_COOLDOWN_SECONDS: saved.cooldown,
+      AI_RATE_LIMIT: saved.limit, AI_RATE_WINDOW_SECONDS: saved.window,
+    })
+    globalThis.fetch = saved.fetch
+    Object.assign(db.group(DM), prev)
+  }
+})
+
+await test('duplicate messages are processed once and own messages are ignored', async () => {
+  const DM = '233500000083@s.whatsapp.net'
+  const saved = {
+    key: config.GEMINI_API_KEY, delay: config.AUTOREPLY_DELAY, cooldown: config.AI_COOLDOWN_SECONDS,
+    limit: config.AI_RATE_LIMIT, window: config.AI_RATE_WINDOW_SECONDS, fetch: globalThis.fetch,
+  }
+  let asked = 0
+  config.GEMINI_API_KEY = 'test-key'
+  config.AUTOREPLY_DELAY = 0
+  config.AI_COOLDOWN_SECONDS = 0
+  config.AI_RATE_LIMIT = 100
+  config.AI_RATE_WINDOW_SECONDS = 60
+  const g = db.group(DM)
+  const prev = { autoReply: g.autoReply, autoReplyBy: g.autoReplyBy, voiceReply: g.voiceReply }
+  g.autoReply = true; g.autoReplyBy = 'owner'; g.voiceReply = false
+  globalThis.fetch = async () => { asked++; return geminiJson('once only') }
+  try {
+    const dup = msg('hello once', { from: DM, group: false })
+    sent = []
+    await handleMessage(sock, dup)
+    await wait(50)
+    await handleMessage(sock, dup)
+    await wait(50)
+    assert.equal(asked, 1, 'same message id is only processed once')
+    assert.equal(sent.filter((s) => s.content.text === 'once only').length, 1)
+    sent = []
+    await handleMessage(sock, msg('talking to myself', { from: DM, group: false, fromMe: true }))
+    await wait(50)
+    assert.equal(asked, 1, 'own messages never trigger a reply')
+    assert.equal(sent.length, 0)
+  } finally {
+    Object.assign(config, {
+      GEMINI_API_KEY: saved.key, AUTOREPLY_DELAY: saved.delay, AI_COOLDOWN_SECONDS: saved.cooldown,
+      AI_RATE_LIMIT: saved.limit, AI_RATE_WINDOW_SECONDS: saved.window,
+    })
+    globalThis.fetch = saved.fetch
+    Object.assign(db.group(DM), prev)
+  }
+})
+
+await test('per-chat rate limit and cooldown stop bursts', async () => {
+  const D1 = '233500000084@s.whatsapp.net'
+  const D2 = '233500000085@s.whatsapp.net'
+  const saved = {
+    key: config.GEMINI_API_KEY, delay: config.AUTOREPLY_DELAY, cooldown: config.AI_COOLDOWN_SECONDS,
+    limit: config.AI_RATE_LIMIT, window: config.AI_RATE_WINDOW_SECONDS, fetch: globalThis.fetch,
+  }
+  let asked = 0
+  config.GEMINI_API_KEY = 'test-key'
+  config.AUTOREPLY_DELAY = 0
+  config.AI_COOLDOWN_SECONDS = 0
+  config.AI_RATE_LIMIT = 2
+  config.AI_RATE_WINDOW_SECONDS = 60
+  const g1 = db.group(D1), g2 = db.group(D2)
+  const p1 = { autoReply: g1.autoReply, autoReplyBy: g1.autoReplyBy, voiceReply: g1.voiceReply }
+  const p2 = { autoReply: g2.autoReply, autoReplyBy: g2.autoReplyBy, voiceReply: g2.voiceReply }
+  Object.assign(g1, { autoReply: true, autoReplyBy: 'owner', voiceReply: false })
+  Object.assign(g2, { autoReply: true, autoReplyBy: 'owner', voiceReply: false })
+  globalThis.fetch = async () => { asked++; return geminiJson('rate ok') }
+  try {
+    await watchSend('one', { from: D1, group: false }, 60)
+    await watchSend('two', { from: D1, group: false }, 60)
+    await watchSend('three', { from: D1, group: false }, 60)
+    assert.equal(asked, 2, 'third request in the window is dropped')
+    config.AI_RATE_LIMIT = 100
+    config.AI_COOLDOWN_SECONDS = 5
+    await watchSend('first', { from: D2, group: false }, 60)
+    await watchSend('too soon', { from: D2, group: false }, 60)
+    assert.equal(asked, 3, 'cooldown blocks an immediate follow-up in the same chat')
+  } finally {
+    Object.assign(config, {
+      GEMINI_API_KEY: saved.key, AUTOREPLY_DELAY: saved.delay, AI_COOLDOWN_SECONDS: saved.cooldown,
+      AI_RATE_LIMIT: saved.limit, AI_RATE_WINDOW_SECONDS: saved.window,
+    })
+    globalThis.fetch = saved.fetch
+    Object.assign(db.group(D1), p1); Object.assign(db.group(D2), p2)
+  }
+})
+
+let audioSeq = 0
+const makeAudioCtx = (chat, buf, opts = {}) => {
+  const box = { downloaded: 0 }
+  const ctx = {
+    fromMe: false, isCmd: false, type: 'audioMessage', chat, isGroup: false, body: '', pushName: 'Tester',
+    sender: chat, senderNumber: chat.split('@')[0], senderIds: [chat], mentions: [], quoted: null,
+    msg: { key: { remoteJid: chat, id: 'AUDIO' + (++audioSeq), fromMe: false } },
+    message: { audioMessage: { mimetype: opts.mimetype || 'audio/ogg; codecs=opus', ptt: true, seconds: 2, ...(opts.fileLength !== undefined ? { fileLength: opts.fileLength } : {}) } },
+    db, shadow: { id: 'main', isMain: true, db, owners: [] },
+    sock: { user: { id: '233500000001:7@s.whatsapp.net', lid: '9990001:7@lid' } },
+    box,
+    async download(which) {
+      box.downloaded++
+      if (opts.download) return opts.download(which)
+      return buf
+    },
+    async reply(content) { sent.push({ jid: chat, content }); return { key: { id: 'RA' + sent.length } } },
+    async react() {},
+  }
+  return ctx
+}
+
+await test('voice notes are transcribed and answered with an OGG/Opus voice note', async () => {
+  const { watch } = await import('../plugins/ai.js')
+  const { voiceEngines } = await import('../lib/voice.js')
+  const saved = {
+    engines: { ...voiceEngines }, key: config.GEMINI_API_KEY, delay: config.AUTOREPLY_DELAY,
+    cooldown: config.AI_COOLDOWN_SECONDS, limit: config.AI_RATE_LIMIT, window: config.AI_RATE_WINDOW_SECONDS,
+    voice: config.TITO_VOICE, fetch: globalThis.fetch,
+  }
+  const chat = '233500000090@s.whatsapp.net'
+  const g = db.group(chat)
+  const prev = { autoReply: g.autoReply, autoReplyBy: g.autoReplyBy, voiceReply: g.voiceReply }
+  const calls = []
+  const seen = {}
+  const buf = Buffer.from('fake-ogg-audio')
+  config.GEMINI_API_KEY = 'test-key'
+  config.AUTOREPLY_DELAY = 0
+  config.AI_COOLDOWN_SECONDS = 0
+  config.AI_RATE_LIMIT = 100
+  config.AI_RATE_WINDOW_SECONDS = 60
+  config.TITO_VOICE = 'en-NG-AbeoNeural'
+  Object.assign(g, { autoReply: true, autoReplyBy: 'owner', voiceReply: true })
+  globalThis.fetch = async (url, opts) => {
+    calls.push(JSON.parse(opts.body))
+    return calls.length === 1 ? geminiJson('what is the capital of Ghana') : geminiJson('**Accra** is the capital 😊')
+  }
+  voiceEngines.synthesize = async (text, mp3) => { seen.text = text; seen.mp3 = mp3; fs.writeFileSync(mp3, 'mp3-bytes') }
+  voiceEngines.toVoiceNote = async (mp3, ogg) => { seen.ogg = ogg; assert.ok(fs.existsSync(mp3)); fs.writeFileSync(ogg, Buffer.from('OGG-DATA')) }
+  sent = []
+  try {
+    const ctx = makeAudioCtx(chat, buf)
+    await watch(ctx)
+    assert.ok(await waitFor(() => sent.some((s) => s.content?.audio)), 'voice reply arrives')
+    const audioMsg = sent.find((s) => s.content?.audio)
+    assert.equal(audioMsg.content.audio.toString(), 'OGG-DATA')
+    assert.equal(audioMsg.content.mimetype, 'audio/ogg; codecs=opus')
+    assert.equal(audioMsg.content.ptt, true)
+    assert.equal(ctx.box.downloaded, 1)
+    assert.equal(calls.length, 2)
+    const inline = calls[0].contents[0].parts.find((p) => p.inline_data)
+    assert.equal(inline.inline_data.mime_type, 'audio/ogg')
+    assert.equal(inline.inline_data.data, buf.toString('base64'))
+    assert.match(calls[1].contents.at(-1).parts[0].text, /what is the capital of Ghana/)
+    assert.equal(seen.text, 'Accra is the capital')
+    assert.ok(seen.mp3 && seen.ogg)
+    assert.equal(fs.existsSync(path.dirname(seen.mp3)), false, 'temporary voice files are removed')
+  } finally {
+    Object.assign(voiceEngines, saved.engines)
+    Object.assign(config, {
+      GEMINI_API_KEY: saved.key, AUTOREPLY_DELAY: saved.delay, AI_COOLDOWN_SECONDS: saved.cooldown,
+      AI_RATE_LIMIT: saved.limit, AI_RATE_WINDOW_SECONDS: saved.window, TITO_VOICE: saved.voice,
+    })
+    globalThis.fetch = saved.fetch
+    Object.assign(db.group(chat), prev)
+  }
+})
+
+await test('voice replies fall back to text when off or TTS fails, cleaning temp files', async () => {
+  const { watch } = await import('../plugins/ai.js')
+  const { voiceEngines } = await import('../lib/voice.js')
+  const saved = {
+    engines: { ...voiceEngines }, key: config.GEMINI_API_KEY, delay: config.AUTOREPLY_DELAY,
+    cooldown: config.AI_COOLDOWN_SECONDS, limit: config.AI_RATE_LIMIT, window: config.AI_RATE_WINDOW_SECONDS,
+    voice: config.TITO_VOICE, fetch: globalThis.fetch,
+  }
+  const chat = '233500000091@s.whatsapp.net'
+  const g = db.group(chat)
+  const prev = { autoReply: g.autoReply, autoReplyBy: g.autoReplyBy, voiceReply: g.voiceReply }
+  let fetches = 0
+  let synth = 0
+  let tempDir = null
+  config.GEMINI_API_KEY = 'test-key'
+  config.AUTOREPLY_DELAY = 0
+  config.AI_COOLDOWN_SECONDS = 0
+  config.AI_RATE_LIMIT = 100
+  config.AI_RATE_WINDOW_SECONDS = 60
+  config.TITO_VOICE = 'en-NG-AbeoNeural'
+  Object.assign(g, { autoReply: true, autoReplyBy: 'owner', voiceReply: true })
+  globalThis.fetch = async () => { fetches++; return geminiJson(fetches % 2 === 1 ? 'spoken transcript' : 'answer text') }
+  voiceEngines.synthesize = async (text, mp3) => { synth++; tempDir = path.dirname(mp3); fs.writeFileSync(mp3, 'mp3'); throw new Error('TTS down') }
+  voiceEngines.toVoiceNote = async () => { throw new Error('should not run') }
+  const hasAnswer = () => sent.some((s) => s.content === 'answer text' || s.content?.text === 'answer text')
+  sent = []
+  try {
+    // /voice off: text reply, no TTS attempt
+    db.group(chat).voiceReply = false
+    await watch(makeAudioCtx(chat, Buffer.from('a1')))
+    assert.ok(await waitFor(hasAnswer))
+    assert.equal(synth, 0)
+    assert.equal(fetches, 2)
+    await wait(20)
+    // voice on + TTS failure: text fallback and temp folder removed
+    db.group(chat).voiceReply = true
+    sent = []
+    await watch(makeAudioCtx(chat, Buffer.from('a2')))
+    assert.ok(await waitFor(hasAnswer))
+    assert.equal(synth, 1)
+    assert.equal(fetches, 4)
+    assert.ok(tempDir)
+    assert.equal(fs.existsSync(tempDir), false, 'temporary voice files are removed on failure')
+    assert.ok(!sent.some((s) => s.content?.audio))
+    await wait(20)
+    // TTS disabled globally: text fallback without trying the engine
+    config.TITO_VOICE = 'off'
+    sent = []
+    await watch(makeAudioCtx(chat, Buffer.from('a3')))
+    assert.ok(await waitFor(hasAnswer))
+    assert.equal(synth, 1)
+    assert.equal(fetches, 6)
+  } finally {
+    Object.assign(voiceEngines, saved.engines)
+    Object.assign(config, {
+      GEMINI_API_KEY: saved.key, AUTOREPLY_DELAY: saved.delay, AI_COOLDOWN_SECONDS: saved.cooldown,
+      AI_RATE_LIMIT: saved.limit, AI_RATE_WINDOW_SECONDS: saved.window, TITO_VOICE: saved.voice,
+    })
+    globalThis.fetch = saved.fetch
+    Object.assign(db.group(chat), prev)
+  }
+})
+
+await test('audio validation and missing Gemini key explain the problem', async () => {
+  const { watch } = await import('../plugins/ai.js')
+  const saved = {
+    key: config.GEMINI_API_KEY, delay: config.AUTOREPLY_DELAY, cooldown: config.AI_COOLDOWN_SECONDS,
+    limit: config.AI_RATE_LIMIT, window: config.AI_RATE_WINDOW_SECONDS, fetch: globalThis.fetch,
+  }
+  const chat = '233500000092@s.whatsapp.net'
+  const g = db.group(chat)
+  const prev = { autoReply: g.autoReply, autoReplyBy: g.autoReplyBy, voiceReply: g.voiceReply }
+  config.AUTOREPLY_DELAY = 0
+  config.AI_COOLDOWN_SECONDS = 0
+  config.AI_RATE_LIMIT = 100
+  config.AI_RATE_WINDOW_SECONDS = 60
+  Object.assign(g, { autoReply: true, autoReplyBy: 'owner', voiceReply: false })
+  sent = []
+  try {
+    config.GEMINI_API_KEY = ''
+    let ctx = makeAudioCtx(chat, Buffer.from('x'))
+    await watch(ctx)
+    assert.ok(await waitFor(() => sent.length > 0))
+    assert.match(sent[0].content, /GEMINI_API_KEY/)
+    assert.equal(ctx.box.downloaded, 0)
+    await wait(20)
+
+    config.GEMINI_API_KEY = 'test-key'
+    sent = []
+    ctx = makeAudioCtx(chat, Buffer.from('x'), { fileLength: 20 * 1024 * 1024 })
+    await watch(ctx)
+    assert.ok(await waitFor(() => sent.length > 0))
+    assert.match(sent[0].content, /too big/)
+    assert.equal(ctx.box.downloaded, 0)
+    await wait(20)
+
+    sent = []
+    ctx = makeAudioCtx(chat, Buffer.from('x'), { mimetype: 'video/mp4' })
+    await watch(ctx)
+    assert.ok(await waitFor(() => sent.length > 0))
+    assert.match(sent[0].content, /not an audio type/)
+    assert.equal(ctx.box.downloaded, 0)
+    await wait(20)
+
+    sent = []
+    ctx = makeAudioCtx(chat, Buffer.from('x'), { mimetype: 'audio/ogg' })
+    globalThis.fetch = async () => geminiJson('(silence)')
+    await watch(ctx)
+    assert.ok(await waitFor(() => sent.length > 0))
+    assert.match(sent[0].content, /could not hear any speech/)
+    assert.equal(ctx.box.downloaded, 1)
+  } finally {
+    Object.assign(config, {
+      GEMINI_API_KEY: saved.key, AUTOREPLY_DELAY: saved.delay, AI_COOLDOWN_SECONDS: saved.cooldown,
+      AI_RATE_LIMIT: saved.limit, AI_RATE_WINDOW_SECONDS: saved.window,
+    })
+    globalThis.fetch = saved.fetch
+    Object.assign(db.group(chat), prev)
+  }
+})
+
+await test('.say is owner-only and speech cleanup strips markdown, links and emojis', async () => {
+  const { voiceEngines, cleanForSpeech } = await import('../lib/voice.js')
+  const saved = { engines: { ...voiceEngines }, voice: config.TITO_VOICE }
+  const seen = {}
+  config.TITO_VOICE = 'en-NG-AbeoNeural'
+  voiceEngines.synthesize = async (text, mp3) => { seen.text = text; fs.writeFileSync(mp3, 'mp3') }
+  voiceEngines.toVoiceNote = async (mp3, ogg) => { fs.writeFileSync(ogg, Buffer.from('OGG')) }
+  try {
+    assert.equal(cleanForSpeech('**Bold** 😊 see https://example.com'), 'Bold see a link')
+    assert.ok(cleanForSpeech('word '.repeat(300), 50).length <= 53)
+    assert.match(await send('.say hi', { from: MEMBER }), /Only the owner/)
+    await send('.say Hello **there**', { from: OWNER })
+    const audioMsg = sent.find((s) => s.content.audio)
+    assert.ok(audioMsg)
+    assert.equal(audioMsg.content.audio.toString(), 'OGG')
+    assert.equal(audioMsg.content.mimetype, 'audio/ogg; codecs=opus')
+    assert.equal(audioMsg.content.ptt, true)
+    assert.equal(seen.text, 'Hello there')
+  } finally {
+    Object.assign(voiceEngines, saved.engines)
+    config.TITO_VOICE = saved.voice
+  }
 })
 
 await test('imagine makes pictures for free, with a backup service', async () => {

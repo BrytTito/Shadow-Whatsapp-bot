@@ -1,9 +1,9 @@
 # 🖤 Shadow — WhatsApp Bot
 
 Your own WhatsApp bot, built from scratch on the open-source [Baileys](https://github.com/WhiskeySockets/Baileys) library.
-Every line is readable, and it only talks to WhatsApp (plus Google Gemini if you turn on AI). No outside session sites.
+Every line is readable, and it only talks to WhatsApp (plus Google Gemini if you turn on AI, and Microsoft Edge's free text-to-speech when spoken replies are on). No outside session sites.
 
-## Commands (62)
+## Commands (65)
 
 | Category | Commands |
 |---|---|
@@ -14,14 +14,14 @@ Every line is readable, and it only talks to WhatsApp (plus Google Gemini if you
 | Group | kick, add, promote, demote, hidetag, close, open, ginfo, ban, unban, banlist, rules, setrules, report, leave |
 | Protection | antilink (off/delete/warn/kick), antiflood, antitag, warn, resetwarn, warnlimit, warns, welcome, setwelcome |
 | Media | sticker (image/GIF/video, `crop`, `pack | author`), toimg, vv, autovv / antivv (p/g/off, `skip` / `unskip` / `skipped` to leave single chats out: nothing from a skipped chat is saved or uploaded — revealed media is also saved in `saved/viewonce/`), fetch (each connected number pulls its own saved view-once from the server + cloud, privately), storage / vault (main number: view-once, or `deleted` for deleted messages, sent to you privately) |
-| AI | ai (also reads photos), transcribe, train, summarise, autoreply, tito, imagine |
+| AI | ai (also reads photos; `/ask`), transcribe, train, summarise, autoreply, tito, reset, voice, say, imagine |
 
-Type `.menu` in WhatsApp for the full list, `.help kick` for one command.
+Type `.menu` in WhatsApp for the full list, `.help kick` for one command. `/help`, `/reset`, `/voice on|off` and `/ask` work with a slash even when `PREFIX` is not `/`.
 
 ## Run it on your PC
 
-1. Install **Node.js 20.12 or newer** and **FFmpeg** (only needed for video stickers):
-   `winget install OpenJS.NodeJS.LTS` and `winget install Gyan.FFmpeg`
+1. Install **Node.js 20.12 or newer** and **FFmpeg** (needed for video stickers and spoken
+   voice replies): `winget install OpenJS.NodeJS.LTS` and `winget install Gyan.FFmpeg`
 2. In this folder: `npm install`
 3. Copy `config.env.example` to `config.env` and fill it in (at least `OWNER_NUMBER`).
 4. `npm start`
@@ -156,7 +156,8 @@ Restart and `.hello` works. Options: `group: true`, `admin: true`, `botAdmin: tr
 
 ## Tests
 
-`npm test` runs the offline checks with a fake WhatsApp connection (no phone needed).
+`npm test` runs the offline checks with a fake WhatsApp connection (no phone needed). Gemini,
+Edge TTS and FFmpeg are mocked in the AI/voice tests, so the suite needs no network or API key.
 Three extra sticker checks run automatically when FFmpeg is installed.
 
 ## View-once (`.vv` and `antivv`)
@@ -217,7 +218,9 @@ back with `DEVICE=web` - everything except view-once still works.
 
 Tito answers normal messages (never commands) in chats where auto-reply is on, and keeps a
 short memory of each chat. In a **private chat**, people the owner approved with
-`.allowai` can start it themselves with `.tito`. In **groups**, only the owner can switch it on.
+`.allowai` can start it themselves with `.tito`, or the owner can turn it on with
+`.autoreply on`. In **groups**, only the owner can switch it on, and Tito only answers when
+triggered — see below.
 
 - `.tito` — private chat only: start talking to Tito here. `.tito off` stops it, and
   `.tito <question>` asks one question without switching auto-reply on.
@@ -231,13 +234,46 @@ short memory of each chat. In a **private chat**, people the owner approved with
 - `.autoreply dms on` — owner only: answer **every** private chat, even ones never enabled.
 - `.autoreply all off` — owner only: global kill switch; `.autoreply all on` resumes.
 - `.autoreply` — show the current state.
+- `/reset` (or `.reset`) — clear Tito's recent conversation memory for this chat.
+- `/voice on` / `/voice off` (or `.voice`) — answer incoming voice notes with a spoken voice
+  note in this chat (default on). `/voice` alone shows the current setting.
+- `.say text` — owner only: test spoken replies with a short voice note.
+- `/ask question` (or `.ai` / `.ask`) — ask one question directly; reply to a photo to ask about it.
+
+**Groups — triggers.** Once auto-reply is on in a group, Tito stays quiet unless the message:
+
+- @mentions the bot or replies to one of its messages, or
+- contains one of `AI_GROUP_TRIGGERS` (default: `/ask`, `BOT_NAME`, `AI_NAME`). A name at the
+  start of the message is stripped before the question is sent, and a message starting with
+  `/ask ...` is answered directly.
+
+Normal private chats need no trigger. The assistant only answers text messages and voice notes;
+stickers, images and other media without text are ignored.
+
+**Voice notes.** An incoming voice note or audio file is downloaded, checked (size limit
+`AI_AUDIO_MAX_MB`, max 15 MB; audio types only) and transcribed with Gemini. The transcript goes
+to the assistant like a normal message. When voice replies are on for the chat, the answer is
+spoken through Microsoft Edge's free text-to-speech service (no extra key) and sent as a
+WhatsApp OGG/Opus voice note; `/voice off` turns that off per chat and `TITO_VOICE=off` disables
+it everywhere. If transcription fails or the note is silent, Tito replies with a short
+explanation. If text-to-speech or FFmpeg fails, or the answer is longer than
+`TITO_VOICE_MAX_CHARS`, the answer is sent as text instead (never cut off). Text messages
+always get text replies. `.transcribe` (reply to a voice note) gives the transcript on its own.
 
 Anyone who tries to switch auto-reply on without approval is told:
 `🔒 Sorry, ask Goddess Amanda for permission or contact boss Tito.`
 The names come from `AI_GATEKEEPER` and `AI_NAME` in `config.env`.
 
-Safety limits: one reply per chat every 5 seconds, no parallel calls in the same chat, links are
-left to `antilink`, and fixed filters win. It needs `GEMINI_API_KEY`; without a key it stays quiet.
+**Limits and safety.** One reply per chat every `AI_COOLDOWN_SECONDS` (default 5 s), at most
+`AI_RATE_LIMIT` requests per `AI_RATE_WINDOW_SECONDS` (default 10 per minute), no parallel calls
+in the same chat, duplicate deliveries ignored, and its own messages never answered. Links are
+left to `antilink`, and fixed filters win. Answers are split into up to 8 messages of at most
+3,500 characters. Gemini errors (bad key, rate limit, empty or blocked reply, timeout) produce a
+short friendly message instead of a crash, and failed turns are not saved to memory. Incoming
+text is capped at `AI_MAX_INPUT` characters. It needs `GEMINI_API_KEY`; without a key normal
+chat stays quiet, while voice notes and `.transcribe` / `.ai` say that `GEMINI_API_KEY` is
+missing. Private message bodies, transcripts and keys are never logged. Voice synthesis needs
+FFmpeg on PATH (or `FFMPEG_PATH`).
 
 ## Downloads
 

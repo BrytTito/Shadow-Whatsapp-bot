@@ -4,9 +4,22 @@ import fs from 'node:fs'
 if (fs.existsSync('config.env')) process.loadEnvFile('config.env')
 
 const list = (v) => (v || '').split(',').map((s) => s.trim()).filter(Boolean)
+const int = (value, fallback, min, max) => {
+  const n = Number(value)
+  if (value === undefined || value === null || value === '' || !Number.isFinite(n)) return fallback
+  return Math.min(max, Math.max(min, Math.floor(n)))
+}
+const botName = process.env.BOT_NAME || 'Shadow'
+const aiName = process.env.AI_NAME || 'Tito'
+const rawTriggers = process.env.AI_GROUP_TRIGGERS
+const groupTriggers = rawTriggers === undefined
+  ? ['/ask', botName, aiName]
+  : rawTriggers.trim().toLowerCase() === 'off'
+    ? []
+    : list(rawTriggers)
 
 export default {
-  BOT_NAME: process.env.BOT_NAME || 'Shadow',
+  BOT_NAME: botName,
   PREFIX: process.env.PREFIX || '.',
   // your number(s) in international format, no + (e.g. 233501234567). Comma-separate several.
   OWNER_NUMBER: list(process.env.OWNER_NUMBER).map((n) => n.replace(/\D/g, '')),
@@ -24,11 +37,35 @@ export default {
   GEMINI_API_KEY: process.env.GEMINI_API_KEY || '',
   AI_MODEL: process.env.AI_MODEL || 'gemini-3.5-flash-lite',
   // what the AI assistant calls itself (separate from the bot's own BOT_NAME)
-  AI_NAME: process.env.AI_NAME || 'Tito',
+  AI_NAME: aiName,
   // who other people are told to ask before they can switch AI auto-reply on
   AI_GATEKEEPER: process.env.AI_GATEKEEPER || 'Goddess Amanda',
   // how long auto-reply waits before answering, so it feels human and not instant (seconds)
   AUTOREPLY_DELAY: Number(process.env.AUTOREPLY_DELAY) || 15,
+  // group chats need a trigger before the assistant answers. Comma-separated names or
+  // commands (default: /ask, BOT_NAME, AI_NAME). Mentions and replies to the bot also count.
+  // Set to "off" to allow only mentions/replies (and the .ask command).
+  AI_GROUP_TRIGGERS: groupTriggers,
+  // number of recent user+assistant exchanges kept per chat (0 = no memory), max 50
+  AI_HISTORY_LIMIT: int(process.env.AI_HISTORY_LIMIT, 8, 0, 50),
+  // longest incoming text sent to Gemini, in characters
+  AI_MAX_INPUT: int(process.env.AI_MAX_INPUT, 1500, 100, 8000),
+  // per-chat pacing: wait this long between replies and allow at most AI_RATE_LIMIT
+  // assistant requests per AI_RATE_WINDOW_SECONDS (0 cooldown = no pause)
+  AI_COOLDOWN_SECONDS: int(process.env.AI_COOLDOWN_SECONDS, 5, 0, 300),
+  AI_RATE_LIMIT: int(process.env.AI_RATE_LIMIT, 10, 1, 100),
+  AI_RATE_WINDOW_SECONDS: int(process.env.AI_RATE_WINDOW_SECONDS, 60, 5, 3600),
+  // stop waiting for a Gemini request after this many seconds
+  AI_TIMEOUT_SECONDS: int(process.env.AI_TIMEOUT_SECONDS, 45, 5, 180),
+  // biggest voice note/audio file sent to Gemini for transcription, in MB (max 15)
+  AI_AUDIO_MAX_MB: int(process.env.AI_AUDIO_MAX_MB, 15, 1, 15),
+  // free Edge TTS voice for spoken replies. Set TITO_VOICE=off to disable voice replies.
+  TITO_VOICE: process.env.TITO_VOICE || 'en-NG-AbeoNeural',
+  TITO_VOICE_RATE: process.env.TITO_VOICE_RATE || '+8%',
+  // longest answer spoken in a voice note (longer answers fall back to text)
+  TITO_VOICE_MAX_CHARS: int(process.env.TITO_VOICE_MAX_CHARS, 600, 100, 2000),
+  // FFmpeg binary used to convert TTS audio into WhatsApp OGG/Opus voice notes
+  FFMPEG_PATH: process.env.FFMPEG_PATH || 'ffmpeg',
   // .imagine uses free picture services by default. Google has no free image models, so only
   // set this (e.g. gemini-3.1-flash-image) if your Gemini key has billing turned on.
   AI_IMAGE_MODEL: process.env.AI_IMAGE_MODEL || '',
